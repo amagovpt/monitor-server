@@ -12,7 +12,6 @@ import {
   HttpCode,
 } from '@nestjs/common';
 import { UserService } from './user.service';
-import { User } from './user.entity';
 import { LoggingInterceptor } from 'src/core/log/log.interceptor';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -21,9 +20,11 @@ import { UserDocs } from './user.swagger';
 import { CurrentUser } from 'src/core/authorization/decorators/current-user.decorator';
 import { UserQueryDTO } from './dto/request/user-request.dto';
 import { UserDTO } from './dto/user.dto';
+import { UserDetailDTO } from './dto/user-detail.dto';
 import { UpdateMeDTO } from './dto/update-user-me.dto';
 import { UserPaginationResponse } from './dto/pagination-response.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { AMS_ROLE_MANAGER, AMS_ROLE_VIEWER } from 'src/core/authorization/policies/role.policies';
 
 @UserDocs.controller
 @Controller('users')
@@ -35,6 +36,7 @@ export class UserController {
   @Get('')
   @Protected({
     roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_VIEWER,
   })
   async getAllUsers(
     @Query() query: UserQueryDTO,
@@ -46,8 +48,9 @@ export class UserController {
   @Get(':id')
   @Protected({
     roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_VIEWER,
   })
-  getUser(@Param('id', ParseIntPipe) id: number): Promise<User> {
+  getUser(@Param('id', ParseIntPipe) id: number): Promise<UserDetailDTO> {
     return this.userService.findById(id);
   }
 
@@ -55,11 +58,7 @@ export class UserController {
   @Post('')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async createUser(
     @CurrentUser() user: AuthenticatedUser,
@@ -80,18 +79,18 @@ export class UserController {
     return await this.userService.updateMe(user.id, updateMeDto);
   }
 
+  // Manager, not editor: this route changes roles and permissions, including one's own
   @UserDocs.update
-  @Patch('')
+  @Patch(':id')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
-  async updateUser(@Body() updateUserDto: UpdateUserDto): Promise<UserDTO> {
-    return await this.userService.updateUser(updateUserDto.id, updateUserDto);
+  async updateUser(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateUserDto: UpdateUserDto,
+  ): Promise<UserDTO> {
+    return await this.userService.updateUser(id, updateUserDto);
   }
 
   @UserDocs.delete
@@ -99,27 +98,25 @@ export class UserController {
   @HttpCode(204)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
-  async deleteUser(@Param('id', ParseIntPipe) id: number): Promise<void> {
-    return await this.userService.delete(id);
+  async deleteUser(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<void> {
+    return await this.userService.delete(id, user.id);
   }
   @UserDocs.recover
   @Post(':id/restore')
   @HttpCode(204)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
-  async restoreUser(@Param('id', ParseIntPipe) id: number): Promise<void> {
-    return await this.userService.restoreUser(id);
+  async restoreUser(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<void> {
+    return await this.userService.restoreUser(id, user.id);
   }
 }

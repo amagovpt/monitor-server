@@ -1,21 +1,8 @@
-import {
-  IsEmail,
-  IsEnum,
-  IsIn,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsString,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsEmail, IsEnum, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { RoleSlug } from 'src/core/authentication/interfaces/types';
 import { PermissionLevel } from '../user.entity';
 
 export class UpdateUserDto {
-  @IsNumber({}, { message: 'ID must be a number.' })
-  @IsNotEmpty({ message: 'ID is required.' })
-  id: number;
   @IsString({ message: 'Names must be a string.' })
   @IsOptional()
   names: string;
