@@ -44,7 +44,7 @@ export class TagEvaluationInitiationStrategy implements EvaluationInitiator, OnM
     const contextId = securityContext.user.context.id;
 
     const websites = await this.dataSource.query<Array<{ id: number }>>(
-      'SELECT DISTINCT w.id FROM websites w INNER JOIN website_tags wt ON wt.website_id = w.id WHERE wt.tag_id IN(' +
+      'SELECT DISTINCT w.id FROM websites w INNER JOIN website_tags wt ON wt.website_id = w.id WHERE w.deleted_at IS NULL AND wt.tag_id IN(' +
         targetIds.join(',') +
         ')',
     );

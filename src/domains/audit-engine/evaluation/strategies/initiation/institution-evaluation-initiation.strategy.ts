@@ -43,7 +43,9 @@ export class InstitutionEvaluationInitiationStrategy implements EvaluationInitia
     const contextId = securityContext.user.context.id;
 
     const websites = await this.dataSource.query<Array<{ id: number }>>(
-      'SELECT id FROM websites WHERE institution_id IN (' + targetIds.join(',') + ')',
+      'SELECT id FROM websites WHERE deleted_at IS NULL AND institution_id IN (' +
+        targetIds.join(',') +
+        ')',
     );
 
     const bulkJobs = websites.map((website) => ({

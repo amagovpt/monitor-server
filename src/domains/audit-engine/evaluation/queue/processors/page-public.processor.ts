@@ -58,6 +58,8 @@ export class PublicPageExtractorProcessor extends WorkerHost {
 	    	INNER JOIN v_institution_websites w ON w.website_id = p.website_id
         WHERE pc.context_id = $1
           AND p.website_id = $2
+          AND p.deleted_at IS NULL
+          AND p.archived_at IS NULL
           AND pc.page_id > $3
           AND pc.page_status NOT IN ($4::page_status_enum, $5::page_status_enum)
         ORDER BY pc.page_id ASC
