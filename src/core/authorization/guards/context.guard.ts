@@ -31,25 +31,25 @@ function normalizeContext(value: unknown): ContextEnum | undefined {
 }
 
 /**
- * Collects every raw context value sent by the client, whether it comes from
+ * Collects every raw context value of a request body or query string, from
  * the top-level `contexts` (e.g. WebsiteQueryRequestDTO) or from `filters.contexts`.
  * Each source may be a single value or an array.
  */
-function collectRawContexts(body: unknown): unknown[] {
-  if (!body || typeof body !== 'object') {
+function collectRawContexts(source: unknown): unknown[] {
+  if (!source || typeof source !== 'object') {
     return [];
   }
 
-  const { contexts, filters } = body as {
+  const { contexts, filters } = source as {
     contexts?: unknown;
     filters?: { contexts?: unknown } | null;
   };
 
-  return [contexts, filters?.contexts].flatMap((source) => {
-    if (source === undefined || source === null) {
+  return [contexts, filters?.contexts].flatMap((value) => {
+    if (value === undefined || value === null) {
       return [];
     }
-    return Array.isArray(source) ? source : [source];
+    return Array.isArray(value) ? value : [value];
   });
 }
 
@@ -65,7 +65,10 @@ export class ContextFilterGuard implements CanActivate {
 
     const userRole: RoleSlug = user.role_slug;
 
-    const rawList: unknown[] = collectRawContexts(request.body);
+    const rawList: unknown[] = [
+      ...collectRawContexts(request.body),
+      ...collectRawContexts(request.query),
+    ];
 
     if (rawList.length === 0) {
       return true;

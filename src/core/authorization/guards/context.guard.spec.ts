@@ -186,6 +186,36 @@ describe('ContextFilterGuard', () => {
     });
   });
 
+  describe('contexts sent in the query string', () => {
+    const runQuery = (query: unknown, body?: unknown) =>
+      guard.canActivate({
+        switchToHttp: () => ({
+          getRequest: () => ({ user: buildUser(RoleSlug.MONITOR), body, query }),
+        }),
+      } as unknown as ExecutionContext);
+
+    it.each(bodyShapes)('blocks a forbidden context in query (%s)', (_shape, build) => {
+      expect(() => runQuery(build(forbiddenFor(RoleSlug.MONITOR)))).toThrow(ForbiddenException);
+    });
+
+    it.each(bodyShapes)('allows an owned context in query (%s)', (_shape, build) => {
+      expect(runQuery(build(allowedFor(RoleSlug.MONITOR)))).toBe(true);
+    });
+
+    it('blocks a forbidden query context even when the body is allowed', () => {
+      expect(() =>
+        runQuery(
+          { contexts: forbiddenFor(RoleSlug.MONITOR) },
+          { contexts: allowedFor(RoleSlug.MONITOR) },
+        ),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('rejects an unknown query context', () => {
+      expect(() => runQuery({ contexts: ['NOPE'] })).toThrow(BadRequestException);
+    });
+  });
+
   describe('every configured role', () => {
     describe.each(bodyShapes)('via %s', (_shape, build) => {
       it.each(configuredRoles)('can request each context it owns (%s)', (role) => {
