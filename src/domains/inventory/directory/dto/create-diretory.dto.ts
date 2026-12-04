@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { TagMatchingStrategyType } from '../directory.entity';
@@ -14,6 +15,7 @@ import { TagMatchingStrategyType } from '../directory.entity';
 export class CreateDirectory {
   @IsNotEmpty({ message: 'name is required' })
   @IsString({ message: 'name must be a string' })
+  @MaxLength(255, { message: 'name must have at most 255 characters' })
   name: string;
 
   @IsNotEmpty({ message: 'strategy is required' })

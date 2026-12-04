@@ -11,25 +11,13 @@ export class DirectorySortDTO extends BaseSortDto<Directory> {
 
   @IsOptional()
   @IsSortOrder()
-  tagId?: SortCriteria;
-
-  @IsOptional()
-  @IsSortOrder()
-  tagName?: SortCriteria;
-
-  @IsOptional()
-  @IsSortOrder()
-  websiteId?: SortCriteria;
-
-  @IsOptional()
-  @IsSortOrder()
-  isDone?: SortCriteria;
+  name?: SortCriteria;
 
   @IsOptional()
   @IsSortOrder()
   createdAt?: SortCriteria;
 
   getAllowedFields(): string[] {
-    return ['id', 'tagId', 'tagName', 'websiteId', 'isDone', 'createdAt'];
+    return ['id', 'name', 'createdAt'];
   }
 }
