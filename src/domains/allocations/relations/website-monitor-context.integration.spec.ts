@@ -1,7 +1,7 @@
 import {
   attachWebsitesToMonitorContext,
   detachOrphanWebsitesFromMonitorContext,
-} from './website-monitor-context.helper';
+} from './website-monitor-context.sync';
 import {
   MONITOR_ID,
   OBSERVATORY_ID,
