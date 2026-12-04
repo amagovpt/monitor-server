@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
 import { BaseTransactionalRepository } from 'src/common/repositories/base-transactional.repository';
@@ -20,6 +20,7 @@ export interface InstitutionSort extends BaseSort {
   longName?: SortCriteria;
   shortName?: SortCriteria;
   createdAt?: SortCriteria;
+  updatedAt?: SortCriteria;
 }
 
 @Injectable()
@@ -47,10 +48,10 @@ export class InstitutionRepository extends BaseTransactionalRepository<
       query.andWhere(`${this.alias}.id IN (:...ids)`, { ids: value });
     },
     shortName: (query, value) => {
-      query.andWhere(`${this.alias}.shortName LIKE :shortName`, { shortName: `%${value}%` });
+      query.andWhere(`${this.alias}.shortName ILIKE :shortName`, { shortName: `%${value}%` });
     },
     longName: (query, value) => {
-      query.andWhere(`${this.alias}.longName LIKE :longName`, { longName: `%${value}%` });
+      query.andWhere(`${this.alias}.longName ILIKE :longName`, { longName: `%${value}%` });
     },
     createdAt: (query, value) => {
       query.andWhere(`${this.alias}.createdAt = :createdAt`, { createdAt: value });
@@ -58,9 +59,9 @@ export class InstitutionRepository extends BaseTransactionalRepository<
     searchTerm: (query, value) => {
       query.andWhere(
         new Brackets((qb) => {
-          qb.where(`${this.alias}.shortName LIKE :searchTerm`, {
+          qb.where(`${this.alias}.shortName ILIKE :searchTerm`, {
             searchTerm: `%${value}%`,
-          }).orWhere(`${this.alias}.longName LIKE :searchTerm`, { searchTerm: `%${value}%` });
+          }).orWhere(`${this.alias}.longName ILIKE :searchTerm`, { searchTerm: `%${value}%` });
         }),
       );
     },
@@ -71,24 +72,17 @@ export class InstitutionRepository extends BaseTransactionalRepository<
     shortName: (query, order) => this.addSort(query, 'shortName', order),
     longName: (query, order) => this.addSort(query, 'longName', order),
     createdAt: (query, order) => this.addSort(query, 'createdAt', order),
+    updatedAt: (query, order) => this.addSort(query, 'updatedAt', order),
   };
-
-  async findInfo(id: number): Promise<Institution | null> {
-    return this.ormRepo
-      .createQueryBuilder(this.alias)
-      .leftJoinAndSelect(`${this.alias}.websites`, 'websites')
-      .where(`${this.alias}.id = :id`, { id })
-      .getOne();
-  }
 
   async update(id: number, data: Partial<Institution>): Promise<Institution> {
     const institution = await this.ormRepo.findOne({
       where: { id },
     });
 
-    if (!institution) throw new Error('Institution not found');
+    if (!institution) throw new NotFoundException('Institution Not Found');
 
-    Object.assign(institution, data);
+    this.ormRepo.merge(institution, data);
     return await this.ormRepo.save(institution);
   }
 

@@ -70,9 +70,10 @@ export const InstitutionDocs = {
   update: () =>
     applyDecorators(
       ApiOperation({ summary: "Update a specific institution" }),
-      ApiResponse({ status: 200, description: "The institution was updated", type: Boolean }),
+      ApiParam({ name: "institutionId", type: Number, required: true, description: "Unique identifier of the institution" }),
+      ApiResponse({ status: 200, description: "The updated institution", type: InstitutionResponseDTO }),
       ApiResponse({ status: 400, description: "Invalid request payload" }),
-      ApiResponse({ status: 500, description: "Internal Server Error - Update failed" }),
+      ApiResponse({ status: 404, description: "Institution not found" }),
       HttpCode(200)
     ),
 
