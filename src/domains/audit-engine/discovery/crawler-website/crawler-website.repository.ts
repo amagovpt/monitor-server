@@ -73,7 +73,7 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
   public async getWebsitesIdsByTags(tagIds: number[]): Promise<{ id: number; base_url: string }[]> {
     const results = await this.dataSource.query<{ id: number; base_url: string }[]>(
       `
-      SELECT id,base_url FROM websites WHERE id IN
+      SELECT id,base_url FROM websites WHERE deleted_at IS NULL AND id IN
       (SELECT website_id FROM 
       website_tags WHERE tag_id = ANY($1))`,
       [tagIds],
@@ -139,8 +139,8 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
       savedResults.push(...savedChunk);
 
       const contextValues = savedChunk.map((entity) => ({
-        context_id: contextId,
-        crawler_id: entity.id,
+        contextId,
+        crawlerId: entity.id,
       }));
 
       await this.ormRepo.manager
@@ -197,6 +197,8 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
       .addSelect('cp.url_hash', 'urlHash')
       .where('cw.id IN (:...crawlerIds)', { crawlerIds })
       .innerJoin('crawler_pages', 'cp', 'cp.crawler_website_id = cw.id')
+      //  website may have been removed after the crawl
+      .innerJoin('websites', 'w', 'w.id = cw.website_id AND w.deleted_at IS NULL')
       .innerJoin(
         'crawler_websites_contexts',
         'cwc',
@@ -241,33 +243,32 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
     });
   }
 
-  public async deleteCrawlers(
+  /** Among the given crawls, those of the context of the user. */
+  public async findCrawlersOfContext(
     crawlerWebsiteIds: number[],
     securityContext: SecurityContext,
-  ): Promise<boolean> {
-    if (!crawlerWebsiteIds?.length) {
-      return false;
-    }
-
+  ): Promise<{ id: number; websiteId: number }[]> {
     const contextId = getContextIdByRole(securityContext.user.role_slug);
     if (!contextId) {
       throw new BadRequestException('User role does not have an associated context');
     }
 
-    const result = await this.ormRepo
-      .createQueryBuilder()
-      .delete()
-      .where('id IN (:...crawlerWebsiteIds)', { crawlerWebsiteIds })
-      .andWhere(
-        `EXISTS (` +
-          `SELECT 1 FROM crawler_websites_contexts cwc ` +
-          `WHERE cwc.crawler_id IN (:...crawlerWebsiteIds) ` +
-          `AND cwc.context_id = :contextId` +
-          `)`,
-        { contextId, crawlerWebsiteIds },
+    return this.ormRepo
+      .createQueryBuilder(this.alias)
+      .select([`${this.alias}.id`, `${this.alias}.websiteId`])
+      .innerJoin(
+        'crawler_websites_contexts',
+        'cwc',
+        `cwc.crawler_id = ${this.alias}.id AND cwc.context_id = :contextId`,
+        { contextId },
       )
-      .execute();
+      .where(`${this.alias}.id IN (:...crawlerWebsiteIds)`, { crawlerWebsiteIds })
+      .getMany();
+  }
 
-    return (result.affected ?? 0) > 0;
+  public async deleteCrawlers(crawlerWebsiteIds: number[]): Promise<void> {
+    if (!crawlerWebsiteIds.length) return;
+
+    await this.ormRepo.delete(crawlerWebsiteIds);
   }
 }

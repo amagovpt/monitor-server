@@ -22,7 +22,7 @@ import { In } from 'typeorm/find-options/operator/In.js';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Website } from 'src/domains/inventory/website/website.entity';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 @Injectable()
 export class CrawlerWebsiteService extends BaseService {
@@ -74,7 +74,36 @@ export class CrawlerWebsiteService extends BaseService {
     if (!crawlerIds || crawlerIds.length === 0) {
       return;
     }
-    await this.crawlerWebsiteRepository.deleteCrawlers(crawlerIds, securityContext);
+    const allowed = await this.authorizedCrawlerIds(securityContext, crawlerIds);
+    await this.crawlerWebsiteRepository.deleteCrawlers(allowed);
+  }
+
+  /**
+   * Among the given crawls, those of the context of the user on websites the user may edit.
+   * Refuses when there is none.
+   */
+  private async authorizedCrawlerIds(
+    securityContext: SecurityContext,
+    crawlerIds: number[],
+  ): Promise<number[]> {
+    const crawlers = await this.crawlerWebsiteRepository.findCrawlersOfContext(
+      crawlerIds,
+      securityContext,
+    );
+    const authorizedWebsiteIds = await this.fgaService.filterAuthorizedIds(
+      `user:${securityContext.user.id}`,
+      'website',
+      crawlers.map((crawler) => crawler.websiteId),
+      ['can_manage', 'can_edit'],
+    );
+    const allowed = crawlers.filter((crawler) => authorizedWebsiteIds.includes(crawler.websiteId));
+    if (allowed.length === 0) {
+      this.logger.warn(
+        `UserId: ${securityContext.user.id} has no access to any of the crawls: ${crawlerIds.join(', ')}`,
+      );
+      throw new ForbiddenException('User has no authorization to the provided crawl IDs');
+    }
+    return allowed.map((crawler) => crawler.id);
   }
 
   async delete(websiteId: number): Promise<boolean> {
@@ -118,7 +147,11 @@ export class CrawlerWebsiteService extends BaseService {
 
     const websiteObjs = await this.websiteRepository.findBy({
       id: In(authorizedIds),
+      deletedAt: IsNull(),
     });
+    if (websiteObjs.length === 0) {
+      throw new BadRequestException('No active websites to crawl');
+    }
 
     const entities = websiteObjs.map((obj) => {
       const newCrawlWebsite = new CrawlerWebsite();
@@ -142,6 +175,7 @@ export class CrawlerWebsiteService extends BaseService {
       name: 'crawl-job',
       data: {
         crawlerId: crawl.id,
+        websiteId: crawl.websiteId,
         baseUrl: crawl.baseUrl,
         userId: securityContext.user.id,
         ...options,
@@ -211,6 +245,7 @@ export class CrawlerWebsiteService extends BaseService {
       name: 'crawl-job',
       data: {
         crawlerId: crawl.id,
+        websiteId: crawl.websiteId,
         baseUrl: crawl.baseUrl,
         userId: securityContext.user.id,
         ...options,
@@ -240,6 +275,10 @@ export class CrawlerWebsiteService extends BaseService {
   }
 
   async importCrawlers(securityContext: SecurityContext, crawlerIds: number[]): Promise<void> {
-    await this.crawlerWebsiteRepository.importCrawlers(crawlerIds, securityContext);
+    if (!crawlerIds || crawlerIds.length === 0) {
+      return;
+    }
+    const allowed = await this.authorizedCrawlerIds(securityContext, crawlerIds);
+    await this.crawlerWebsiteRepository.importCrawlers(allowed, securityContext);
   }
 }
