@@ -26,6 +26,7 @@ import { PageDocs } from './page.swagger';
 import { DeletePagesDto } from './dto/delete-page.dto';
 import { FileSitemapInterceptor } from './interceptors/file-sitemap.interceptor';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { AMS_ROLE_MANAGER } from 'src/core/authorization/policies/role.policies';
 
 @Controller('pages')
 export class PageController implements LoggableController {
@@ -78,8 +79,12 @@ export class PageController implements LoggableController {
       resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
     },
   })
-  async create(@Body() dto: CreatePageDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.pageService.create(dto, { user });
+  async create(
+    @Param('websiteId', ParseIntPipe) websiteId: number,
+    @Body() dto: CreatePageDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.pageService.create(websiteId, dto, { user });
   }
 
   @PageDocs.createFromSitemap()
@@ -126,6 +131,27 @@ export class PageController implements LoggableController {
     }
 
     return this.pageService.handlePageRemoval(deletePagesDtos.pageIds, { user });
+  }
+
+  @PageDocs.bulkDeleteFromWebsite()
+  @Delete('website/:websiteId')
+  @Protected({
+    roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
+    fga: [
+      AMS_ROLE_MANAGER,
+      {
+        objectType: 'website',
+        action: 'can_manage',
+        resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
+      },
+    ],
+  })
+  async bulkDeleteFromWebsite(
+    @Param('websiteId', ParseIntPipe) websiteId: number,
+    @Body() deletePagesDto: DeletePagesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.pageService.handleWebsitePageRemoval(websiteId, deletePagesDto.pageIds, { user });
   }
 
   @PageDocs.changePageContext()

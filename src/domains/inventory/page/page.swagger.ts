@@ -71,23 +71,35 @@ export const PageDocs = {
   create: () =>
     applyDecorators(
       ApiOperation({
-        summary: 'Create a new page on a website',
-        description: 'Requires edit permission on the website in OpenFGA (`website:can_edit`).',
+        summary: 'Create pages on a website',
+        description:
+          'Creates the pages in the context of the user role. The website is taken from the path only: sending `websiteId` in the body is rejected. Existing pages are reused (and restored if soft deleted). Requires edit permission on the website in OpenFGA (`website:can_edit`).',
       }),
       ApiParam({
         name: 'websiteId',
         type: Number,
         required: true,
-        description: 'ID of the website where the page will be created',
+        description: 'ID of the website where the pages will be created',
         example: 10,
       }),
-      ApiBody({ type: CreatePageDto }),
-      ApiResponse({
-        status: 201,
-        description: 'Page created successfully',
-        type: Page,
+      ApiBody({
+        type: CreatePageDto,
+        examples: {
+          pages: {
+            summary: 'URLs of the website',
+            value: { pagesUrl: ['https://example.com/', 'https://example.com/contacts'] },
+          },
+        },
       }),
-      ApiResponse({ status: 400, description: 'Invalid data or duplicate URL' }),
+      ApiResponse({ status: 201, description: 'Pages created successfully (empty response)' }),
+      ApiResponse({
+        status: 400,
+        description:
+          'Invalid payload, unknown property, or URL that does not belong to the website',
+      }),
+      ApiResponse({ status: 403, description: 'No permission to edit the website' }),
+      ApiResponse({ status: 404, description: 'Website not found' }),
+      ApiResponse({ status: 422, description: 'The website has an invalid URL configured' }),
     ),
 
   createFromSitemap: () =>
@@ -147,6 +159,26 @@ export const PageDocs = {
         status: 400,
         description: 'User role has no associated context or invalid payload',
       }),
+    ),
+
+  bulkDeleteFromWebsite: () =>
+    applyDecorators(
+      ApiOperation({
+        summary: 'Bulk remove pages of a website',
+        description:
+          'Removes the pages from the context of the user role. Page IDs that do not belong to the website are ignored. Requires `role:ams can_manage_users` or `website:can_manage` in OpenFGA.',
+      }),
+      ApiParam({
+        name: 'websiteId',
+        type: Number,
+        required: true,
+        description: 'ID of the owning website',
+        example: 10,
+      }),
+      ApiBody({ type: DeletePagesDto }),
+      ApiResponse({ status: 200, description: 'Pages processed/removed successfully' }),
+      ApiResponse({ status: 400, description: 'Invalid website ID or payload' }),
+      ApiResponse({ status: 403, description: 'No permission to manage the website' }),
     ),
 
   changePageContext: () =>

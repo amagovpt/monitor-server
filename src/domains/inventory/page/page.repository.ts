@@ -1,11 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Page } from './page.entity';
 import { FilterMap, PaginationResponse, SortingMap } from 'src/common/repositories/base.repository';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
 import { ConfigService } from '@nestjs/config/dist/config.service';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { InjectRepository } from '@nestjs/typeorm/dist/common/typeorm.decorators';
-import { ContextEnum } from '../context/context.enum';
+import { ContextEnum, getContextIdByCode } from '../context/context.enum';
 import { SecurityContext } from 'src/core/authentication/interfaces/types';
 import { PageEvalDTO } from './dto/page-detailed.dto';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
@@ -73,6 +73,34 @@ export class PageRepository extends ContextAwareRepository<
     createdAt: (query, order) => query.addOrderBy(`${this.alias}.created_at`, order),
     score: (query, order) => query.addOrderBy(this.latestEvaluationScoreSql(), order, 'NULLS LAST'),
   };
+
+  /**
+   * Filters with EXISTS instead of the base class join, which returns a page
+   * once per matching context when several contexts are requested.
+   */
+  protected override applyContextRules(
+    query: SelectQueryBuilder<Page>,
+    contexts: ContextEnum[] | undefined,
+    securityContext: SecurityContext,
+  ): void {
+    const contextId = securityContext?.user?.context?.id;
+    if (!contextId) {
+      throw new Error('User does not have an associated context');
+    }
+
+    const contextIds = contexts?.length
+      ? contexts.map((code) => getContextIdByCode(code))
+      : [contextId];
+
+    query.andWhere(
+      `EXISTS (
+        SELECT 1 FROM page_contexts pc
+        WHERE pc.page_id = ${this.alias}.id
+          AND pc.context_id IN (:...contextIds)
+      )`,
+      { contextIds },
+    );
+  }
 
   /**
    * Scalar subquery returning the score of the page's most recent evaluation.
@@ -175,11 +203,22 @@ export class PageRepository extends ContextAwareRepository<
         SELECT page_id
         FROM page_contexts
         WHERE context_id = :contextId
-        )
       )`,
         { contextId },
       );
     return await query.getOne();
+  }
+
+  /** Returns the subset of the given page IDs that belong to the website. */
+  async filterIdsByWebsite(websiteId: number, pageIds: number[]): Promise<number[]> {
+    if (!pageIds.length) return [];
+
+    const rows: { id: number }[] = await this.dataSource.query(
+      `SELECT id FROM pages WHERE website_id = $1::int AND id = ANY($2::int[])`,
+      [websiteId, pageIds],
+    );
+
+    return rows.map((r) => r.id);
   }
 
   async upsertPages(
@@ -213,6 +252,7 @@ export class PageRepository extends ContextAwareRepository<
         ON CONFLICT (website_id, url_hash) DO UPDATE
         SET 
           deleted_at = NULL,
+          deleted_by_id = NULL,
           updated_by_id = EXCLUDED.updated_by_id,
           updated_at = CURRENT_TIMESTAMP
         RETURNING id

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -24,6 +25,7 @@ import {
 } from './utils/sitemap.utils';
 import { chunkArray } from 'src/common/utils/utils';
 import { Website } from '../website/website.entity';
+import { FgaService } from 'src/core/authorization/fga.service';
 
 @Injectable()
 export class PageService {
@@ -31,6 +33,7 @@ export class PageService {
     private readonly pageRepo: PageRepository,
     @InjectRepository(Website)
     private readonly websiteRepo: Repository<Website>,
+    private readonly fgaService: FgaService,
   ) {}
 
   private async getWebsiteOrigin(websiteId: number): Promise<string> {
@@ -85,10 +88,14 @@ export class PageService {
     return await this.pageRepo.findManyWithLastEvalScore(query);
   }
 
-  async create(dto: CreatePageDto, securityContext: SecurityContext): Promise<void> {
+  async create(
+    websiteId: number,
+    dto: CreatePageDto,
+    securityContext: SecurityContext,
+  ): Promise<void> {
     if (dto.pagesUrl.length === 0) return;
 
-    const { urls, invalid, otherOrigin } = await this.filterForWebsite(dto.websiteId, dto.pagesUrl);
+    const { urls, invalid, otherOrigin } = await this.filterForWebsite(websiteId, dto.pagesUrl);
 
     if (invalid > 0 || otherOrigin > 0) {
       throw new BadRequestException(
@@ -96,7 +103,7 @@ export class PageService {
       );
     }
 
-    await this.savePages(dto.websiteId, urls, securityContext);
+    await this.savePages(websiteId, urls, securityContext);
   }
 
   async findPageById(
@@ -120,6 +127,29 @@ export class PageService {
 
   async handlePageRemoval(pageIds: number[], securityContext: SecurityContext): Promise<void> {
     await this.pageRepo.deletePagesWithContextCheck(pageIds, securityContext);
+  }
+
+  /**
+   * Removes pages of a single website. IDs that do not belong to the website
+   * are ignored, since the user's permission is granted per website.
+   */
+  async handleWebsitePageRemoval(
+    websiteId: number,
+    pageIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<void> {
+    const authorizedWebsiteIds = await this.fgaService.filterAuthorizedIds(
+      `user:${securityContext.user.id}`,
+      'website',
+      [websiteId],
+      ['can_manage'],
+    );
+    if (authorizedWebsiteIds.length === 0) {
+      throw new ForbiddenException('User has no authorization to remove pages of this website');
+    }
+
+    const websitePageIds = await this.pageRepo.filterIdsByWebsite(websiteId, pageIds);
+    await this.pageRepo.deletePagesWithContextCheck(websitePageIds, securityContext);
   }
 
   async importPages(
