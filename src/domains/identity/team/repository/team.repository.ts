@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { Repository } from 'typeorm';
 import { BaseTransactionalRepository } from '@common/repositories/base-transactional.repository';
-import { FilterMap, PaginationResponse, SortingMap } from '@common/repositories/base.repository';
+import { FilterMap, SortingMap } from '@common/repositories/base.repository';
 import { BaseFilter, BasePagination, BaseSort, SortCriteria } from 'src/common/interfaces/types';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { ConfigService } from '@nestjs/config';
@@ -10,10 +10,8 @@ import { Team } from '../team.entity';
 import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
-import { User } from '../../user/user.entity';
-import { Website } from 'src/domains/inventory/website/website.entity';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
-import { SecurityContext } from 'src/core/authentication/interfaces/types';
+import { detachOrphanWebsitesFromMonitorContext } from 'src/domains/allocations/relations/website-monitor-context.sync';
 
 export interface TeamFilter extends BaseFilter, Pick<Team, 'id' | 'teamName'> {
   id: number;
@@ -29,13 +27,6 @@ export interface TeamSorting extends BaseSort {
   usersCount: SortCriteria;
   websitesCount: SortCriteria;
 }
-
-type TeamQueryRequest = {
-  filters: Partial<TeamFilter>;
-  sortings: Partial<TeamSorting>;
-  pagination: Partial<BasePagination>;
-  securityContext: SecurityContext;
-};
 
 @Injectable()
 export class TeamRepository extends BaseTransactionalRepository<
@@ -61,53 +52,22 @@ export class TeamRepository extends BaseTransactionalRepository<
     teamName: (query, teamName) =>
       query.andWhere(`${this.alias}.teamName = :teamName`, { teamName }),
     searchTerm: (query, term) =>
-      query.andWhere(`(${this.alias}.teamName LIKE :term)`, { term: `%${term}%` }),
+      query.andWhere(`(${this.alias}.teamName ILIKE :term)`, { term: `%${term}%` }),
   };
 
+  // The counts are virtual columns: they only exist under the alias given to them in the SELECT
   protected readonly sortMap: SortingMap<TeamSorting, Team> = {
     id: (query, order) => query.addOrderBy(`${this.alias}.id`, order),
     teamName: (query, order) => query.addOrderBy(`${this.alias}.teamName`, order),
     createdAt: (query, order) => query.addOrderBy(`${this.alias}.createdAt`, order),
     updatedAt: (query, order) => query.addOrderBy(`${this.alias}.updatedAt`, order),
-    usersCount: (query, order) => query.addOrderBy(`${this.alias}.usersCount`, order),
-    websitesCount: (query, order) => query.addOrderBy(`${this.alias}.websitesCount`, order),
+    usersCount: (query, order) => query.addOrderBy(`"${this.alias}_usersCount"`, order),
+    websitesCount: (query, order) => query.addOrderBy(`"${this.alias}_websitesCount"`, order),
   };
 
-  public async getTeamById(teamId: number): Promise<Team> {
-    const team = await this.ormRepo.findOneOrFail({
-      where: { id: teamId },
-    });
-    return team;
-  }
-
-  async findMany(queryArgs: TeamQueryRequest): Promise<PaginationResponse<Team>> {
-    const query = this.orm.createQueryBuilder(this.alias);
-    this.applyDynamicFilters(query, queryArgs.filters);
-    this.applyDynamicSorting(query, queryArgs.sortings);
-    this.applyPagination(query, queryArgs.pagination);
-    const [data, count] = await query.getManyAndCount();
-    const metadataPagination = this.calculatePaginationMeta(
-      count,
-      queryArgs.pagination?.page ?? 1,
-      queryArgs.pagination?.limit ?? 10,
-    );
-    return { data: data, meta: metadataPagination };
-  }
-
-  public createTeam(
-    teamName: string,
-    websiteIds: number[],
-    userIds: number[],
-    actorId: number,
-  ): Promise<Team> {
+  public createTeam(teamName: string, actorId: number): Promise<Team> {
     return this.runInTransaction(async (queryRunner) => {
       const manager = queryRunner.manager;
-      if (websiteIds?.length > 0) {
-        await this.validatingWebsiteIds(websiteIds);
-      }
-      if (userIds?.length > 0) {
-        await this.validatingUserIds(userIds);
-      }
       const team = new Team();
       team.teamName = teamName;
       team.createdById = actorId;
@@ -133,7 +93,14 @@ export class TeamRepository extends BaseTransactionalRepository<
   public deleteTeam(id: number): Promise<void> {
     return this.runInTransaction(async (queryRunner) => {
       const manager = queryRunner.manager;
-      const team = await manager.findOne(Team, { where: { id } });
+      // The lock blocks concurrent assignments to this team until the transaction ends.
+      const team = await manager.findOne(Team, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!team) {
+        throw new NotFoundException(`Team with id ${id} not found.`);
+      }
       const usersTeamRaw: Array<{ user_id: number }> = await manager.query(
         `SELECT user_id FROM team_member WHERE team_id = $1`,
         [id],
@@ -144,14 +111,13 @@ export class TeamRepository extends BaseTransactionalRepository<
       );
       const websiteIds = websitesTeamRaw.map((row) => row.website_id);
       const userIds = usersTeamRaw.map((user) => user.user_id);
-      if (!team) {
-        throw new BadRequestException(`Team with id ${id} not found.`);
-      }
-
       const updateResult = await queryRunner.manager.delete(Team, id);
       if (updateResult.affected === 0) {
         throw new Error(`Team with id ${id} not found.`);
       }
+
+      // The delete cascaded to team_websites, so orphans can now be detected.
+      await detachOrphanWebsitesFromMonitorContext(manager, websiteIds);
 
       await this.outboxService.putInOutbox(queryRunner.manager, {
         aggregateType: FGA_RESOURCE.TEAM,
@@ -167,36 +133,6 @@ export class TeamRepository extends BaseTransactionalRepository<
           userIds,
         },
       });
-    });
-  }
-
-  async validatingWebsiteIds(websiteIds: number[]): Promise<void> {
-    await this.executeBatchCount(websiteIds, async (batch: number[]): Promise<number> => {
-      const uniqueWebsiteIds = [...new Set(batch)];
-      const count = await this.getOrmRepository()
-        .manager.getRepository(Website)
-        .count({
-          where: { id: In(uniqueWebsiteIds) },
-        });
-      if (count !== uniqueWebsiteIds.length) {
-        throw new BadRequestException('One or more provided websiteIds do not exist.');
-      }
-      return count;
-    });
-  }
-
-  async validatingUserIds(userIds: number[]): Promise<void> {
-    await this.executeBatchCount(userIds, async (batch: number[]): Promise<number> => {
-      const uniqueUserIds = [...new Set(batch)];
-      const count = await this.getOrmRepository()
-        .manager.getRepository(User)
-        .count({
-          where: { id: In(uniqueUserIds) },
-        });
-      if (count !== uniqueUserIds.length) {
-        throw new BadRequestException('One or more provided userIds do not exist.');
-      }
-      return count;
     });
   }
 }
