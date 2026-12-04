@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { OutboxService } from 'src/core/outbox/outbox.service';
@@ -12,7 +12,7 @@ import { Team } from 'src/domains/identity/team/team.entity';
 import {
   attachWebsitesToMonitorContext,
   detachOrphanWebsitesFromMonitorContext,
-} from '../website-monitor-context.helper';
+} from '../website-monitor-context.sync';
 
 @Injectable()
 export class TeamWebsitesService {
@@ -55,7 +55,7 @@ export class TeamWebsitesService {
     const teamWebsitesRepo = manager.getRepository(TeamWebsites);
 
     const existingWebsites = await websiteRepo.find({
-      where: { id: In(sanitizedAdd) },
+      where: { id: In(sanitizedAdd), deletedAt: IsNull() },
       select: ['id'],
     });
 

@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { TeamWebsitesService } from './team-websites.service';
 import { TeamWebsites } from './team-websites.entity';
 import { OutboxService } from 'src/core/outbox/outbox.service';
@@ -96,7 +96,7 @@ describe('TeamWebsitesService', () => {
         await service.updateTeamWebsites(teamId, toAdd, toRemove);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In(toAdd) },
+          where: { id: In(toAdd), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.find).toHaveBeenCalledWith({
@@ -255,7 +255,7 @@ describe('TeamWebsitesService', () => {
         await service.updateTeamWebsites(teamId, toAdd, toRemove);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.find).toHaveBeenCalledWith({
@@ -364,7 +364,7 @@ describe('TeamWebsitesService', () => {
 
         // 3 is in both lists, so it is dropped from both: only 2 and 4 are added
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 4]) },
+          where: { id: In([2, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.save).toHaveBeenCalledWith([

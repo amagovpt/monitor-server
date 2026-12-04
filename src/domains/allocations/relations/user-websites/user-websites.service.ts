@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { UserWebsite } from './user-websites.entity';
 import { User } from 'src/domains/identity/user/user.entity';
 import { Website } from 'src/domains/inventory/website/website.entity';
@@ -12,7 +12,7 @@ import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.k
 import {
   attachWebsitesToMonitorContext,
   detachOrphanWebsitesFromMonitorContext,
-} from '../website-monitor-context.helper';
+} from '../website-monitor-context.sync';
 
 @Injectable()
 export class UserWebsitesService {
@@ -40,7 +40,13 @@ export class UserWebsitesService {
     const { add: sanitizedAdd, remove: sanitizedRemove } = sanitizeDelta(uniqueAdd, uniqueRemove);
     await this.assignmentRepo.manager.transaction(async (manager) => {
       const userRepo = manager.getRepository(User);
-      const userExists = await userRepo.findOne({ where: { id: userId } });
+      // FOR SHARE: waits for an ongoing removal of the user (and then no longer finds it),
+      // without blocking other assignments. Eager relations can't be joined under a lock.
+      const userExists = await userRepo.findOne({
+        where: { id: userId },
+        lock: { mode: 'pessimistic_read' },
+        loadEagerRelations: false,
+      });
       if (!userExists) {
         throw new NotFoundException(`User with ID ${userId} does not exist`);
       }
@@ -66,7 +72,7 @@ export class UserWebsitesService {
     const userWebsiteRepo = manager.getRepository(UserWebsite);
 
     const existingWebsites = await websiteRepo.find({
-      where: { id: In(sanitizedAdd) },
+      where: { id: In(sanitizedAdd), deletedAt: IsNull() },
       select: ['id'],
     });
 

@@ -52,9 +52,13 @@ export class TeamMembersService {
     const userRepo = manager.getRepository(User);
     const teamMembersRepo = manager.getRepository(TeamMembers);
 
+    // FOR SHARE: a user being removed is waited for, and then left out
     const existingUsers = await userRepo.find({
       where: { id: In(sanitizedAdd) },
       select: ['id'],
+      order: { id: 'ASC' },
+      lock: { mode: 'pessimistic_read' },
+      loadEagerRelations: false,
     });
 
     const validUserIds = existingUsers.map((u) => u.id);

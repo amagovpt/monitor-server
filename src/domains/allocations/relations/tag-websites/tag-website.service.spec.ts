@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { DataSource, FindOperator, In } from 'typeorm';
+import { DataSource, FindOperator, In, IsNull } from 'typeorm';
 import { NotFoundException } from '@nestjs/common';
 import { TagWebsitesService } from './tag-website.service';
 import { TagWebsite } from './tag-website.entity';
@@ -160,7 +160,9 @@ describe('TagWebsitesService', () => {
       it('should look up the website inside the transaction', async () => {
         await update([], []);
 
-        expect(mockWebsiteRepo.findOne).toHaveBeenCalledWith({ where: { id: websiteId } });
+        expect(mockWebsiteRepo.findOne).toHaveBeenCalledWith({
+          where: { id: websiteId, deletedAt: IsNull() },
+        });
       });
 
       it('should throw NotFoundException when the website does not exist', async () => {
@@ -383,7 +385,9 @@ describe('TagWebsitesService', () => {
 
         await update([1], [], largeWebsiteId);
 
-        expect(mockWebsiteRepo.findOne).toHaveBeenCalledWith({ where: { id: largeWebsiteId } });
+        expect(mockWebsiteRepo.findOne).toHaveBeenCalledWith({
+          where: { id: largeWebsiteId, deletedAt: IsNull() },
+        });
         expect(mockTagWebsiteRepo.find).toHaveBeenCalledWith({
           where: { websiteId: largeWebsiteId, tagId: In([1]) },
         });

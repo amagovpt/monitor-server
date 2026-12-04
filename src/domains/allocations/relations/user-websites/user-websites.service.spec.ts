@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { NotFoundException } from '@nestjs/common';
-import { FindOperator, In } from 'typeorm';
+import { FindOperator, In, IsNull } from 'typeorm';
 import { UserWebsitesService } from './user-websites.service';
 import { UserWebsite } from './user-websites.entity';
 import { User } from 'src/domains/identity/user/user.entity';
@@ -129,7 +129,7 @@ describe('UserWebsitesService', () => {
 
         expect(mockManager.transaction).toHaveBeenCalledTimes(1);
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.find).toHaveBeenCalledWith({
@@ -205,7 +205,11 @@ describe('UserWebsitesService', () => {
       it('should look up the user inside the transaction', async () => {
         await update([], []);
 
-        expect(mockUserRepo.findOne).toHaveBeenCalledWith({ where: { id: userId } });
+        expect(mockUserRepo.findOne).toHaveBeenCalledWith({
+          where: { id: userId },
+          lock: { mode: 'pessimistic_read' },
+          loadEagerRelations: false,
+        });
       });
 
       it('should throw NotFoundException when the user does not exist', async () => {
@@ -246,7 +250,7 @@ describe('UserWebsitesService', () => {
         await update([2, 3, 2, 3, 4], []);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.save).toHaveBeenCalledWith([
@@ -280,7 +284,7 @@ describe('UserWebsitesService', () => {
           websiteId: In([5]),
         });
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 4]) },
+          where: { id: In([2, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.save).toHaveBeenCalledWith([
