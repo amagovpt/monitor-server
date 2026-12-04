@@ -17,9 +17,9 @@ export class ApiSeloService {
           w.base_url as "url",
           e.long_name as "entidade",
           ws.stamp as "selo",
-          ws.updated_at as "data_selo",
+          ws.stamp_date as "data_selo",
           wd.status as "declaracao",
-          wd.updated_at as "data_declaracao",
+          wd.declaration_date as "data_declaracao",
           dt.directory_id as "id_diretorio"
         FROM
           websites w
@@ -30,6 +30,7 @@ export class ApiSeloService {
         INNER JOIN website_declarations wd ON wd.website_id = w.id
         WHERE
           ws.stamp IS NOT NULL
+          AND w.deleted_at IS NULL
       `);
 
     return sites.map((site: StampRow): WebsiteInfo => ({
@@ -37,9 +38,9 @@ export class ApiSeloService {
       Name: site.Name,
       url: site.url,
       entidade: site.entidade,
-      selo: STAMP_MAP[site.selo] || 'Sem selo',
+      selo: STAMP_MAP[site.selo],
       data_selo: site.data_selo,
-      declaracao: DECLARATION_MAP[site.declaracao] || 'Não declarada',
+      declaracao: DECLARATION_MAP[site.declaracao],
       data_declaracao: site.data_declaracao,
       url_observatorio: `/directories/${site.id_diretorio}/website/${site.id}`,
     }));

@@ -1,3 +1,5 @@
+import { AuditStatus } from 'src/common/enums/audit-status.enum';
+import { StampLevel } from 'src/domains/compliance/stamp/enums/stamp-level.enum';
 
 export type WebsiteInfo = {
   id: number;
@@ -15,12 +17,23 @@ export interface StampRow {
   Name: string;
   url: string;
   entidade: string;
-  selo: number;
+  selo: StampLevel;
   data_selo: string;
-  declaracao: number; 
+  declaracao: AuditStatus;
   data_declaracao: string;
   id_diretorio: number;
 }
 
-export const STAMP_MAP = { 1: 'Bronze', 2: 'Prata', 3: 'Ouro' };
-export const DECLARATION_MAP = { 1: 'Não conforme', 2: 'Parcialmente conforme', 3: 'Conforme' };
+/** Portuguese names of the stored values, as published to the clients. */
+export const STAMP_MAP: Record<StampLevel, string> = {
+  [StampLevel.NONE]: 'Sem selo',
+  [StampLevel.BRONZE]: 'Bronze',
+  [StampLevel.SILVER]: 'Prata',
+  [StampLevel.GOLD]: 'Ouro',
+};
+
+export const DECLARATION_MAP: Record<AuditStatus, string> = {
+  [AuditStatus.NAO_CONFORME]: 'Não conforme',
+  [AuditStatus.PARCIALMENTE_CONFORME]: 'Parcialmente conforme',
+  [AuditStatus.CONFORME]: 'Conforme',
+};
