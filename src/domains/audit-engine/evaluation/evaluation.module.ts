@@ -26,7 +26,11 @@ import {
 } from './strategies/initiation';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { PublicPageExtractorProcessor } from './queue/processors/page-public.processor';
-import { PrivatePageExtractorProcessor } from './queue/processors/page-private.processor';
+import {
+  PrivatePageExtractorProcessor,
+  QuarterlyPageExtractorProcessor,
+} from './queue/processors/page-private.processor';
+import { GlobalEvaluationRunService } from './global-run/global-evaluation-run.service';
 import { EvaluationPublicDlqProcessor } from './queue/processors/evaluation-public-dlq.processor';
 import { EvaluationPrivateDlqProcessor } from './queue/processors/evaluation-private-dlq.processor';
 import { EvaluationS3StorageStrategy } from './strategies/storage/evaluation-s3-aws-storage.strategy';
@@ -34,6 +38,12 @@ import { EvaluationPrivateEventsListener } from './queue/events/evaluation-priva
 import { EvaluationPublicEventsListener } from './queue/events/evaluation-public.event';
 import { QueuesModule } from 'src/core/queues/queues.module';
 import { EvaluationArtifact } from './entities/evaluation-artifacts.entity';
+import { Outbox } from 'src/core/outbox/outbox.entity';
+import { EvaluationRegistry } from './registry/evaluation.registry';
+import { EvaluationDeleteWorker } from './queue/processors/evaluation-delete.queue';
+import { QuarterClosureService } from './closure/quarter-closure.service';
+import { QuarterlyEvaluationService, QuarterReportService } from './cron/evaluation.cron';
+import { EvaluationsQuarterClosure } from './entities/evaluations-quarter.entity';
 
 export const EvaluationTableConfigProvider: Provider = {
   provide: EVALUATION_CONTEXT_METADATA_CONFIG,
@@ -57,7 +67,15 @@ export const EvaluationTableConfigProvider: Provider = {
 @Module({
   imports: [
     QueuesModule,
-    TypeOrmModule.forFeature([EvaluationArtifact, Website, Page, Evaluation, EvaluationContext]),
+    TypeOrmModule.forFeature([
+      EvaluationArtifact,
+      Website,
+      Page,
+      Evaluation,
+      EvaluationContext,
+      Outbox,
+      EvaluationsQuarterClosure,
+    ]),
     RedisModule,
     AccessibilityStatementModule,
     ClickhouseModule,
@@ -72,8 +90,15 @@ export const EvaluationTableConfigProvider: Provider = {
     EvaluationInitiatorRegistry,
     EvaluationService,
     EvaluationRepository,
+    EvaluationRegistry,
+    EvaluationDeleteWorker,
+    QuarterClosureService,
+    QuarterReportService,
+    QuarterlyEvaluationService,
     PublicPageExtractorProcessor,
     PrivatePageExtractorProcessor,
+    QuarterlyPageExtractorProcessor,
+    GlobalEvaluationRunService,
     EvaluationPublicDlqProcessor,
     EvaluationPrivateDlqProcessor,
     Logger,

@@ -11,7 +11,7 @@ export interface EvaluationStoragePayload {
 export interface EvaluationStorage {
   getStream(evaluationId: EvaluationIdentifier, fileType: EvaluationFileType): Promise<ReadStream>;
   exists(evaluationId: EvaluationIdentifier): Promise<boolean>;
-  delete(evaluationId: EvaluationIdentifier): Promise<void>;
+  delete(evaluationId: EvaluationIdentifier, storageKeys: string[]): Promise<void>;
 }
 
 export const EvaluationStorage = Symbol('EvaluationStorage');

@@ -7,6 +7,12 @@ export enum EvaluationsQuarterStatus {
   FAILED = 'FAILED',
 }
 
+/** What a record follows: the closing of a quarter, or a global evaluation. */
+export enum EvaluationsQuarterType {
+  CLOSURE = 'CLOSURE',
+  EVALUATION = 'EVALUATION',
+}
+
 @Entity('quarterly_evaluations_closure')
 export class EvaluationsQuarterClosure {
   @PrimaryGeneratedColumn('identity', { generatedIdentity: 'BY DEFAULT' })
@@ -14,6 +20,14 @@ export class EvaluationsQuarterClosure {
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
   createdAt: Date;
+
+  @Column({
+    name: 'type',
+    type: 'enum',
+    enum: EvaluationsQuarterType,
+    default: EvaluationsQuarterType.CLOSURE,
+  })
+  type: EvaluationsQuarterType;
 
   @Column({ name: 'finished_at', type: 'timestamptz', nullable: true })
   finishedAt: Date;

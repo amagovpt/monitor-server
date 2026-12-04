@@ -13,22 +13,19 @@ import { EvaluationJobData } from '../../types';
 export interface WebsiteExtractorJobData {
   contextId: number;
   websiteId: number;
-  userId: number;
+  /** Absent in the quarterly evaluation, which no user triggers */
+  userId?: number;
   lastPageId?: number;
 }
 
-@Processor(QUEUE_NAMES.PRIVATE_PAGE_DISPATCH, {
-  concurrency: 1,
-})
-export class PrivatePageExtractorProcessor extends WorkerHost {
-  private readonly logger = new Logger(PrivatePageExtractorProcessor.name);
+/** Queues the AMS pages of a website for evaluation. Each subclass binds the two queues. */
+export abstract class AmsPageExtractor extends WorkerHost {
+  private readonly logger = new Logger(this.constructor.name);
   private static readonly CHUNK_SIZE = 500;
   private static readonly MAX_WAITING_PAGES_LIMIT = 2000;
 
-  constructor(
-    @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE)
+  protected constructor(
     private readonly privatePageEval: Queue<EvaluationJobData>,
-    @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {
     super();
@@ -59,6 +56,8 @@ export class PrivatePageExtractorProcessor extends WorkerHost {
 	    	INNER JOIN v_institution_websites w ON w.website_id = p.website_id
         WHERE pc.context_id = $1
           AND p.website_id = $2
+          AND p.deleted_at IS NULL
+          AND p.archived_at IS NULL
           AND pc.page_id > $3
           AND pc.page_status NOT IN ($4::page_status_enum, $5::page_status_enum)
         ORDER BY pc.page_id ASC
@@ -71,7 +70,7 @@ export class PrivatePageExtractorProcessor extends WorkerHost {
           lastPageId,
           PageStatus.RUNNING,
           PageStatus.QUEUED,
-          PrivatePageExtractorProcessor.CHUNK_SIZE,
+          AmsPageExtractor.CHUNK_SIZE,
         ],
       );
 
@@ -140,10 +139,31 @@ export class PrivatePageExtractorProcessor extends WorkerHost {
   private async throttleIfQueueBusy(job: Job<WebsiteExtractorJobData>): Promise<void> {
     const pendingCount = await this.privatePageEval.getJobCountByTypes('waiting', 'delayed');
 
-    if (pendingCount >= PrivatePageExtractorProcessor.MAX_WAITING_PAGES_LIMIT) {
+    if (pendingCount >= AmsPageExtractor.MAX_WAITING_PAGES_LIMIT) {
       await job.moveToDelayed(Date.now() + 60000, job.token);
 
       throw new DelayedError();
     }
+  }
+}
+
+@Processor(QUEUE_NAMES.PRIVATE_PAGE_DISPATCH, { concurrency: 1 })
+export class PrivatePageExtractorProcessor extends AmsPageExtractor {
+  constructor(
+    @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE) evaluationQueue: Queue<EvaluationJobData>,
+    @InjectDataSource() dataSource: DataSource,
+  ) {
+    super(evaluationQueue, dataSource);
+  }
+}
+
+/** Of the global evaluation: its pages go to a queue of their own. */
+@Processor(QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH, { concurrency: 1 })
+export class QuarterlyPageExtractorProcessor extends AmsPageExtractor {
+  constructor(
+    @InjectQueue(QUEUE_NAMES.EVAL_QUARTERLY) evaluationQueue: Queue<EvaluationJobData>,
+    @InjectDataSource() dataSource: DataSource,
+  ) {
+    super(evaluationQueue, dataSource);
   }
 }

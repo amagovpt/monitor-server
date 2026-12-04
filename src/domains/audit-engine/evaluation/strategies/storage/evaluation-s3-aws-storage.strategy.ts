@@ -195,12 +195,9 @@ export class EvaluationS3StorageStrategy implements EvaluationStorage {
     }
   }
 
-  async delete(evaluationIdentifier: EvaluationIdentifier): Promise<void> {
-    // Usa as storageKeys registadas na BD, cobrindo todos os artefactos (html, assertions, conformance, ...)
-    const artifacts = await this.evaluationArtifactRepository.find({
-      where: { evaluationId: evaluationIdentifier.evaluationId },
-    });
-    if (artifacts.length === 0) {
+  /** The keys come from the caller: by now the artifact rows are gone with the evaluation. */
+  async delete(evaluationIdentifier: EvaluationIdentifier, storageKeys: string[]): Promise<void> {
+    if (storageKeys.length === 0) {
       return;
     }
 
@@ -209,7 +206,7 @@ export class EvaluationS3StorageStrategy implements EvaluationStorage {
         new DeleteObjectsCommand({
           Bucket: this.bucketName,
           Delete: {
-            Objects: artifacts.map((artifact) => ({ Key: artifact.storageKey })),
+            Objects: storageKeys.map((Key) => ({ Key })),
             Quiet: true,
           },
         }),
@@ -217,9 +214,6 @@ export class EvaluationS3StorageStrategy implements EvaluationStorage {
       if (s3Response.Errors && s3Response.Errors.length > 0) {
         throw new Error(`S3 partial delete failure: ${JSON.stringify(s3Response.Errors)}`);
       }
-      await this.evaluationArtifactRepository.delete({
-        evaluationId: evaluationIdentifier.evaluationId,
-      });
       this.logger.log(
         `Evaluation files successfully deleted from S3 for ID: ${evaluationIdentifier.evaluationId}`,
       );

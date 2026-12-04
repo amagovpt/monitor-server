@@ -4,14 +4,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm/repository/Repository.js';
 import { EvaluationRegistry } from '../../registry/evaluation.registry';
 import { Outbox, OutboxStatus } from 'src/core/outbox/outbox.entity';
-import { ResourceRegistryHandlers } from '../../queue/payload.types';
+import { ResourcePayload } from '../../queue/payload.types';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { Inject } from '@nestjs/common';
 
-export interface ResourceJobData<T extends keyof ResourceRegistryHandlers> {
+/** Shape of the jobs added by the OutboxRouter. */
+export interface ResourceJobData {
   outboxId: string;
-  action: T;
-  payload: ResourceRegistryHandlers[T] extends (payload: infer P) => any ? P : never; // Extrai o payload do handler automaticamente
+  payload: ResourcePayload;
 }
 
 @Processor(QUEUE_NAMES.EVALUATION_RESOURCE)
@@ -23,12 +23,10 @@ export class EvaluationDeleteWorker extends WorkerHost {
     super();
   }
 
-  async process(
-    job: Job<ResourceJobData<keyof ResourceRegistryHandlers>, any, string>,
-  ): Promise<{ success: true }> {
-    const { action, payload } = job.data;
+  async process(job: Job<ResourceJobData>): Promise<{ success: true }> {
+    const { payload } = job.data;
 
-    await this.evaluationRegistry.execute(action, payload);
+    await this.evaluationRegistry.execute(payload.action, payload);
 
     return { success: true };
   }

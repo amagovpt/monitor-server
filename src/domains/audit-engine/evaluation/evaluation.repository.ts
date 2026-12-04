@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder, In } from 'typeorm';
+import { Repository, SelectQueryBuilder, In, EntityManager } from 'typeorm';
 import { Evaluation, PublishStatus } from './entities/evaluation.entity';
 import { FilterMap, SortingMap } from '@common/repositories/base.repository';
 import { BaseFilter, BasePagination, BaseSort, SortCriteria } from 'src/common/interfaces/types';
@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
 import { ContextEnum } from 'src/domains/inventory/context/context.enum';
 import { EvaluationContext } from './entities/contexts-evaluation.entity';
+import { EvaluationArtifact } from './entities/evaluation-artifacts.entity';
 import { EvaluationScoring, EvaluationTargetMetadata } from './types';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import { EVALUATION_CONTEXT_METADATA_CONFIG } from './evaluation.constants';
@@ -260,23 +261,33 @@ export class EvaluationRepository extends ContextAwareRepository<
   }
 
   async deleteEvaluation(evaluation: Evaluation, websiteId: number): Promise<void> {
-    this.runInTransaction(async (queryRunner) => {
-      await queryRunner.manager.delete(Evaluation, evaluation.id);
-      const manager = queryRunner.manager;
+    await this.runInTransaction(({ manager }) =>
+      this.removeAndQueueCleanup(manager, evaluation, websiteId),
+    );
+  }
 
-      await this.outboxService.putInOutbox(manager, {
-        aggregateType: ResourceTypes.EVALUATION,
-        aggregateId: evaluation.id,
-        eventType: 'evaluation',
-        payload: {
-          resourceType: ResourceTypes.EVALUATION,
-          resourceId: evaluation.id,
-          action: ACTION_REGISTRY.EVALUATION_DELETE,
-          websiteId: websiteId,
-          pageId: evaluation.pageId,
-          evaluationDate: evaluation.evaluationDate!.toString(),
-        },
-      });
+  /** Removes the evaluation and queues the removal of its files and analytics data. */
+  async removeAndQueueCleanup(
+    manager: EntityManager,
+    evaluation: Evaluation,
+    websiteId: number,
+  ): Promise<void> {
+    const artifacts = await manager.findBy(EvaluationArtifact, { evaluationId: evaluation.id });
+    await manager.delete(Evaluation, evaluation.id);
+
+    await this.outboxService.putInOutbox(manager, {
+      aggregateType: ResourceTypes.EVALUATION,
+      aggregateId: evaluation.id,
+      eventType: 'evaluation',
+      payload: {
+        resourceType: ResourceTypes.EVALUATION,
+        resourceId: evaluation.id,
+        action: ACTION_REGISTRY.EVALUATION_DELETE,
+        websiteId: websiteId,
+        pageId: evaluation.pageId,
+        evaluationDate: evaluation.evaluationDate?.toString() ?? '',
+        storageKeys: artifacts.map((artifact) => artifact.storageKey),
+      },
     });
   }
 }
