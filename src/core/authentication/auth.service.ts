@@ -9,6 +9,7 @@ import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { User } from '../../domains/identity/user/user.entity';
 import { comparePasswordHash } from '../../common/security';
+import { equalsIgnoringCase } from '../../common/database/equals-ignoring-case';
 import axios from 'axios';
 import { NAME_CONVERTER, NIC } from './constants/constants';
 import { AppLoggerService } from '../app-logger/app-logger.service';
@@ -81,7 +82,7 @@ export class AuthService {
 
   async verifyUserCredentials(username: string, password: string): Promise<Partial<User> | null> {
     const user = await this.userRepository.findOne({
-      where: { username: username },
+      where: { username: equalsIgnoringCase(username) },
       relations: ['role'],
       select: ['id', 'username', 'password', 'role', 'uniqueHash'],
     });

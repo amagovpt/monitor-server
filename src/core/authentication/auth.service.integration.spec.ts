@@ -337,6 +337,15 @@ describe('AuthService Integration (Testcontainers Postgres + Redis, real JWT)', 
       expect(await service.verifyUserCredentials('alice', 'wrong')).toBeNull();
     });
 
+    it('finds the username regardless of case, returning it as stored', async () => {
+      const roleId = await insertRole('admin');
+      const id = await insertUser({ username: 'Alice', password: 'pw', roleId });
+
+      const user = await service.verifyUserCredentials('aLICE', 'pw');
+
+      expect(user).toMatchObject({ id, username: 'Alice' });
+    });
+
     it('returns null for an unknown username', async () => {
       expect(await service.verifyUserCredentials('ghost', 'pw')).toBeNull();
     });
