@@ -47,30 +47,32 @@ export class DirectoryEvaluationInitiationStrategy implements EvaluationInitiato
     }
     const contextId = securityContext.user.context.id;
 
-    const websites = await this.dataSource.query<Array<{ website_ids: number[] }>>(
-      'SELECT website_ids from v_directory_websites WHERE id = 1 ',
+    const placeholders = targetIds.map((_, index) => `$${index + 1}`).join(', ');
+    const directories = await this.dataSource.query<Array<{ website_ids: number[] }>>(
+      `SELECT website_ids FROM v_directory_websites WHERE id IN (${placeholders})`,
+      targetIds,
     );
+    // A website can belong to more than one of the directories
+    const websiteIds = new Set(directories.flatMap((directory) => directory.website_ids));
 
-    const bulkJobs = websites.flatMap((website) =>
-      website.website_ids.map((id: number) => ({
-        name: 'evaluate-page',
-        data: {
-          contextId,
-          websiteId: id,
-          userId,
+    const bulkJobs = Array.from(websiteIds, (id) => ({
+      name: 'evaluate-page',
+      data: {
+        contextId,
+        websiteId: id,
+        userId,
+      },
+      opts: {
+        jobId: `ctx-${contextId}-website-${id}`,
+        removeOnComplete: true,
+        removeOnFail: { age: 3600 },
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
         },
-        opts: {
-          jobId: `ctx-${contextId}-website-${id}`,
-          removeOnComplete: true,
-          removeOnFail: { age: 3600 },
-          attempts: 3,
-          backoff: {
-            type: 'exponential',
-            delay: 2000,
-          },
-        },
-      })),
-    );
+      },
+    }));
 
     const chunkSize = 500;
     for (let i = 0; i < bulkJobs.length; i += chunkSize) {
