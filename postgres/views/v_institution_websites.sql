@@ -59,4 +59,5 @@ LEFT JOIN LATERAL (
     FROM website_tags wt
     WHERE wt.website_id = w.id
 ) tag ON TRUE
-LEFT JOIN AggregatedDirectories ad ON ad.website_id = w.id;
+LEFT JOIN AggregatedDirectories ad ON ad.website_id = w.id
+WHERE w.deleted_at IS NULL;

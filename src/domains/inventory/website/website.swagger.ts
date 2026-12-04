@@ -33,11 +33,15 @@ export const WebsiteDocs = {
 
   create: () =>
     applyDecorators(
-      ApiOperation({ summary: "Create a new website" }),
+      ApiOperation({
+        summary: "Create a new website",
+        description: "If a deleted website has the same base URL, it is restored instead"
+      }),
       ApiBody({ type: CreateWebsiteDto }),
       ApiResponse({ status: 201, description: "Website created successfully", type: CreateWebsiteDto }),
       ApiResponse({ status: 400, description: "Bad Request - Invalid input data" }),
      ApiResponse({ status: 403, description: "Forbidden - Insufficient permissions" }),
+     ApiResponse({ status: 409, description: "An active website already uses the base URL" }),
     ),
 
   update: () =>
@@ -80,7 +84,8 @@ export const WebsiteDocs = {
       ApiBody({ type: UpdateUrlWebsiteDto }),
       ApiResponse({ status: 200, description: "Website URL updated successfully" }),
       ApiResponse({ status: 400, description: "Bad Request - Invalid input data" }),
-      ApiResponse({ status: 404, description: "Website not found" })
+      ApiResponse({ status: 404, description: "Website not found" }),
+      ApiResponse({ status: 409, description: "Another website already uses the base URL" })
     ),
 
   changeWebsiteContexts: () =>

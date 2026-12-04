@@ -38,6 +38,7 @@ directory_websites AS (
     INNER JOIN directories d          ON d.id = dt.directory_id
     INNER JOIN directory_tag_totals t ON t.directory_id = dt.directory_id
     INNER JOIN website_tags tw       ON tw.tag_id = dt.tag_id
+    INNER JOIN websites w            ON w.id = tw.website_id AND w.deleted_at IS NULL
     GROUP BY dt.directory_id, tw.website_id, d.tag_matching_strategy, t.total_tags
     HAVING
         -- UNION: basta ter pelo menos uma das tags do diretório

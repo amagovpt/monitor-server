@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { IsNull } from 'typeorm';
 import { WebsiteDetailDTO } from './dto/website-detail.dto';
 
 import { Website } from './website.entity';
@@ -46,7 +47,7 @@ export class WebsiteService extends BaseService {
     website.createdById = actorId;
     website.contexts = [{ id: securityContext.user.context.id } as any];
 
-    const savedWebsite = await this.repository.createWebsite(website);
+    const savedWebsite = await this.repository.createWebsite(website, securityContext);
 
     if (!savedWebsite) {
       throw new Error('Failed to create website');
@@ -57,7 +58,7 @@ export class WebsiteService extends BaseService {
 
   async findOne(id: number, securityContext: SecurityContext): Promise<WebsiteDetailDTO> {
     const website: Website | null = await this.repository.orm.findOne({
-      where: { id },
+      where: { id, deletedAt: IsNull() },
       relations: ['institution'],
     });
 
@@ -73,7 +74,7 @@ export class WebsiteService extends BaseService {
     updateDto: UpdateWebsiteDto,
     securityContext: SecurityContext,
   ): Promise<Website> {
-    const website = await this.repository.findById(websiteId);
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }
@@ -91,7 +92,7 @@ export class WebsiteService extends BaseService {
     baseUrl: string,
     securityContext: SecurityContext,
   ): Promise<Website> {
-    const website = await this.repository.findById(websiteId);
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }
@@ -103,7 +104,7 @@ export class WebsiteService extends BaseService {
     contexts: ContextEnum[],
     actorId: number,
   ): Promise<WebsiteDTO> {
-    const website = await this.repository.findById(websiteId);
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }

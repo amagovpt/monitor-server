@@ -1,13 +1,21 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
-import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  Brackets,
+  IsNull,
+  Not,
+  QueryFailedError,
+  QueryRunner,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import {
   FilterMap,
   QueryRequest,
   PaginationResponse,
   SortingMap,
 } from 'src/common/repositories/base.repository';
-import { Website } from '../website.entity';
+import { toCanonicalBaseUrl, Website } from '../website.entity';
 import {
   WebsiteFilter,
   WebsiteSort,
@@ -188,6 +196,8 @@ export class WebsiteRepository extends ContextAwareRepository<
     contexts: ContextEnum[],
     securityContext: SecurityContext,
   ): void {
+    query.andWhere(`${this.alias}.deleted_at IS NULL`);
+
     if (contexts && contexts.length > 0) {
       query
         .innerJoin(`${this.alias}.contexts`, this.contextAlias)
@@ -223,23 +233,88 @@ export class WebsiteRepository extends ContextAwareRepository<
     }
   }
 
-  public createWebsite(website: Website): Promise<Website> {
-    return this.runInTransaction(async (queryRunner) => {
-      const savedWebsite = await this.save(website);
-      await this.outboxService.putInOutbox(queryRunner.manager, {
-        aggregateType: FGA_RESOURCE.WEBSITE,
-        aggregateId: 1,
-        action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
-        eventType: AuthorizationEvent.AUTHORIZATION,
-        payload: {
-          resourceType: FGA_RESOURCE.WEBSITE,
-          resourceId: savedWebsite.id,
-          action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
-        },
-      });
-      return savedWebsite;
-    });
+  /** Returns the website only if it is not soft deleted. */
+  public findActiveById(id: number): Promise<Website | null> {
+    return this.orm.findOneBy({ id, deletedAt: IsNull() });
   }
+
+  /**
+   * Creates the website, or restores the soft deleted one that holds the same base URL.
+   * Throws a conflict when an active website already uses it.
+   */
+  public async createWebsite(website: Website, securityContext: SecurityContext): Promise<Website> {
+    const baseUrl = toCanonicalBaseUrl(website.baseUrl);
+
+    try {
+      return await this.runInTransaction(async (queryRunner) => {
+        const { manager } = queryRunner;
+        const existing = await manager.findOne(Website, {
+          where: { baseUrl },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (existing && !existing.deletedAt) {
+          throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
+        }
+
+        const savedWebsite = existing
+          ? await this.restoreWebsite(queryRunner, existing, website, securityContext)
+          : await manager.save(Website, website);
+
+        await this.outboxService.putInOutbox(manager, {
+          aggregateType: FGA_RESOURCE.WEBSITE,
+          aggregateId: 1,
+          action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
+          eventType: AuthorizationEvent.AUTHORIZATION,
+          payload: {
+            resourceType: FGA_RESOURCE.WEBSITE,
+            resourceId: savedWebsite.id,
+            action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
+          },
+        });
+        return savedWebsite;
+      });
+    } catch (err) {
+      // Concurrent creation of the same base URL
+      if (err instanceof QueryFailedError && (err.driverError as any)?.code === '23505') {
+        throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
+      }
+      throw err;
+    }
+  }
+
+  private async restoreWebsite(
+    queryRunner: QueryRunner,
+    existing: Website,
+    data: Website,
+    securityContext: SecurityContext,
+  ): Promise<Website> {
+    // Restores the pages removed along with the website: both got the timestamp of
+    // that transaction. Compared in SQL, as a JS Date would lose the microseconds.
+    // Must run before the website loses its own deletion date.
+    await queryRunner.query(
+      `UPDATE pages p
+      SET deleted_at = NULL,
+          deleted_by_id = NULL,
+          updated_by_id = $2::int
+      FROM websites w
+      WHERE w.id = $1
+        AND p.website_id = w.id
+        AND p.deleted_at = w.deleted_at`,
+      [existing.id, securityContext.user.id ?? null],
+    );
+    await queryRunner.manager.update(Website, existing.id, {
+      title: data.title,
+      institutionId: data.institutionId ?? existing.institutionId,
+      updatedById: securityContext.user.id,
+      deletedAt: null,
+      deletedById: null,
+    });
+    await this.upsertContextRules(queryRunner, [existing.id], undefined, securityContext);
+
+    return queryRunner.manager.findOneByOrFail(Website, { id: existing.id });
+  }
+
   public async deleteWebsites(
     websiteIds: number[],
     securityContext: SecurityContext,
@@ -257,6 +332,25 @@ export class WebsiteRepository extends ContextAwareRepository<
           AND w.deleted_at IS NULL
         ORDER BY w.id ASC
         FOR UPDATE
+      ),
+      -- Quem tem acesso ao website é removido em ambos os casos. Os contextos do
+      -- website e das páginas ficam (no soft delete), para o restauro os recuperar.
+      removed_user_assignments AS (
+        DELETE FROM users_websites uw
+        USING target_websites tw
+        WHERE uw.website_id = tw.id
+      ),
+      removed_team_assignments AS (
+        DELETE FROM team_websites tmw
+        USING target_websites tw
+        WHERE tmw.website_id = tw.id
+      ),
+      -- Os crawls são rascunhos de descoberta: não voltam no restauro. As suas páginas
+      -- e contextos saem em cascata.
+      removed_crawls AS (
+        DELETE FROM crawler_websites cr
+        USING target_websites tw
+        WHERE cr.website_id = tw.id
       ),
       -- 1. Classifica os websites: tem ou não avaliações nas páginas?
       classified_websites AS (
@@ -305,6 +399,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         UPDATE pages p
         SET 
           deleted_at = CURRENT_TIMESTAMP,
+          deleted_by_id = $2::int,
           updated_by_id = $2::int
         FROM soft_targets st
         WHERE p.website_id = st.id
@@ -315,6 +410,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         UPDATE websites w
         SET 
           deleted_at = CURRENT_TIMESTAMP,
+          deleted_by_id = $2::int,
           updated_by_id = $2::int
         FROM soft_targets st
         WHERE w.id = st.id
@@ -354,18 +450,26 @@ export class WebsiteRepository extends ContextAwareRepository<
   }
 
   public changeWebsiteUrl(
-    Website: Website,
+    website: Website,
     baseUrl: string,
     securityContext: SecurityContext,
   ): Promise<Website> {
+    baseUrl = toCanonicalBaseUrl(baseUrl);
+
     return this.runInTransaction(async (queryRunner) => {
+      // Includes soft deleted websites, which keep their base URL
+      const taken = await queryRunner.manager.existsBy(Website, { baseUrl, id: Not(website.id) });
+      if (taken) {
+        throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
+      }
+
       await queryRunner.query(
         `UPDATE pages
         SET archived_at = NOW()
         WHERE website_id = $1 
           AND url <> $2 
           AND archived_at IS NULL;`,
-        [Website.id, baseUrl],
+        [website.id, baseUrl],
       );
 
       await queryRunner.query(
@@ -374,7 +478,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         WHERE website_id = $1 
           AND (url = $2 OR url LIKE $2 || '/%')
           AND archived_at IS NOT NULL;`,
-        [Website.id, baseUrl],
+        [website.id, baseUrl],
       );
 
       await queryRunner.query(
@@ -382,35 +486,14 @@ export class WebsiteRepository extends ContextAwareRepository<
         SET base_url = $1
             , updated_by_id = $3::int
         WHERE id = $2;`,
-        [baseUrl, Website.id, securityContext.user.id ?? null],
+        [baseUrl, website.id, securityContext.user.id ?? null],
       );
 
       const updatedWebsite = await queryRunner.query(`SELECT * FROM websites WHERE id = $1;`, [
-        Website.id,
+        website.id,
       ]);
 
       return updatedWebsite[0];
     });
   }
-
-  /*
-  public deleteWebsites(WebsitesId: number[]): Promise<void> {
-    return this.runInTransaction(async (queryRunner) => {
-      await this.deleteMany(WebsitesId);
-
-      await this.outboxService.putInOutbox(queryRunner.manager, {
-        aggregateType: FGA_RESOURCE.WEBSITE,
-        aggregateId: 1,
-        action: AUTHORIZATION_ACTION.WEBSITE_DELETE,
-        eventType: AuthorizationEvent.AUTHORIZATION,
-        payload: {
-          resourceType: FGA_RESOURCE.WEBSITE,
-          resourceId: 1,
-          action: AUTHORIZATION_ACTION.WEBSITE_DELETE,
-          websiteIds: WebsitesId,
-        },
-      });
-    });
-  }
-    */
 }
