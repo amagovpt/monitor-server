@@ -15,6 +15,10 @@ export const QUEUE_NAMES = {
   EVAL_PRIVATE_DLQ: 'evaluation-queue-private-dlq',
   EVAL_PRIVATE_ROLLBACK: 'evaluation-queue-private-rollback',
   EVAL_PRIVATE_ROLLBACK_DLQ: 'evaluation-queue-private-rollback-dlq',
+  //Global AMS evaluation, apart from the other private evaluations
+  QUARTERLY_PAGE_DISPATCH: 'quarterly-ams-page-dispatch',
+  EVAL_QUARTERLY: 'evaluation-queue-quarterly-ams',
+  EVAL_QUARTERLY_DLQ: 'evaluation-queue-quarterly-ams-dlq',
   //Evaluation Storage Queues
   //Authorization Queue
   AUTHORIZATION: 'authorization-queue',

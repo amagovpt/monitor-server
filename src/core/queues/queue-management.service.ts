@@ -20,6 +20,10 @@ export class QueueManagementService {
     @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE) private readonly evalPrivateQueue: Queue,
     @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE_DLQ) private readonly evalPrivateDlqQueue: Queue,
     @InjectQueue(QUEUE_NAMES.AUTHORIZATION) private readonly authorizationQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH)
+    private readonly quarterlyPageDispatchQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.EVAL_QUARTERLY) private readonly evalQuarterlyQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.EVAL_QUARTERLY_DLQ) private readonly evalQuarterlyDlqQueue: Queue,
   ) {}
 
   private getQueueInstance(queueName: string): Queue {
@@ -35,6 +39,9 @@ export class QueueManagementService {
       [QUEUE_NAMES.EVAL_PRIVATE]: this.evalPrivateQueue,
       [QUEUE_NAMES.EVAL_PRIVATE_DLQ]: this.evalPrivateDlqQueue,
       [QUEUE_NAMES.AUTHORIZATION]: this.authorizationQueue,
+      [QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH]: this.quarterlyPageDispatchQueue,
+      [QUEUE_NAMES.EVAL_QUARTERLY]: this.evalQuarterlyQueue,
+      [QUEUE_NAMES.EVAL_QUARTERLY_DLQ]: this.evalQuarterlyDlqQueue,
     };
 
     const queue = queues[queueName];

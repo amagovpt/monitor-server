@@ -34,6 +34,10 @@ export class QueueMetricsService {
     @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE) private readonly evalPrivateQueue: Queue,
     @InjectQueue(QUEUE_NAMES.EVAL_PRIVATE_DLQ) private readonly evalPrivateDlqQueue: Queue,
     @InjectQueue(QUEUE_NAMES.AUTHORIZATION) private readonly authorizationQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH)
+    private readonly quarterlyPageDispatchQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.EVAL_QUARTERLY) private readonly evalQuarterlyQueue: Queue,
+    @InjectQueue(QUEUE_NAMES.EVAL_QUARTERLY_DLQ) private readonly evalQuarterlyDlqQueue: Queue,
   ) {}
   private getQueueInstance(queueName: string): Queue {
     const queues: Record<string, Queue> = {
@@ -72,6 +76,9 @@ export class QueueMetricsService {
       { name: QUEUE_NAMES.EVAL_PRIVATE, instance: this.evalPrivateQueue },
       { name: QUEUE_NAMES.EVAL_PRIVATE_DLQ, instance: this.evalPrivateDlqQueue },
       { name: QUEUE_NAMES.AUTHORIZATION, instance: this.authorizationQueue },
+      { name: QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH, instance: this.quarterlyPageDispatchQueue },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY, instance: this.evalQuarterlyQueue },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY_DLQ, instance: this.evalQuarterlyDlqQueue },
     ];
 
     const results = await Promise.all(

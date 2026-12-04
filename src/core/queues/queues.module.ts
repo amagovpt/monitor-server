@@ -8,7 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { QueueMetricsService } from './queue-metrics.service';
 import { QueuesController } from './queue.controller';
 import { QueueManagementService } from './queue-management.service';
-import { BullMQOtel } from 'bullmq-otel'; 
+import { BullMQOtel } from 'bullmq-otel';
 
 // Retention (in seconds) for jobs kept in the evaluation DLQs
 const EVAL_DLQ_RETENTION = {
@@ -89,6 +89,9 @@ const EVAL_DLQ_JOB_OPTIONS = {
         name: QUEUE_NAMES.CRAWL_PUBLIC,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       },
+      { name: QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY, defaultJobOptions: DEFAULT_JOB_OPTIONS },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY_DLQ, defaultJobOptions: EVAL_DLQ_JOB_OPTIONS },
       { name: QUEUE_NAMES.CRAWL_PRIVATE_DLQ },
       { name: QUEUE_NAMES.CRAWL_PUBLIC_DLQ },
       { name: QUEUE_NAMES.PRIVATE_PAGE_DISPATCH },
@@ -121,6 +124,9 @@ const EVAL_DLQ_JOB_OPTIONS = {
       { name: QUEUE_NAMES.PUBLIC_PAGE_DISPATCH, adapter: BullMQAdapter },
       { name: QUEUE_NAMES.EVALUATION_RESOURCE, adapter: BullMQAdapter },
       { name: QUEUE_NAMES.EVALUATION_RESOURCE_DLQ, adapter: BullMQAdapter },
+      { name: QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH, adapter: BullMQAdapter },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY, adapter: BullMQAdapter },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY_DLQ, adapter: BullMQAdapter },
     ),
     BullBoardModule.forRootAsync({
       inject: [ConfigService],
