@@ -10,6 +10,13 @@ import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AuthorizationEvent, PermissionKey } from 'src/core/authorization/queue/payload.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
+import {
+  attachWebsitesToMonitorContext,
+  detachOrphanWebsitesFromMonitorContext,
+} from '../website-monitor-context.sync';
+
+// Keeps the MONITOR context in step with the assignments, with queries of its own
+jest.mock('../website-monitor-context.sync');
 
 describe('UserWebsitesService', () => {
   let service: UserWebsitesService;
@@ -124,6 +131,15 @@ describe('UserWebsitesService', () => {
 
   describe('updateUserWebsites', () => {
     describe('Happy path', () => {
+      it('should keep the MONITOR context in step with what was added and removed', async () => {
+        assignedWebsiteIds = [2];
+
+        await update([5], [2]);
+
+        expect(attachWebsitesToMonitorContext).toHaveBeenCalledWith(mockManager, [5]);
+        expect(detachOrphanWebsitesFromMonitorContext).toHaveBeenCalledWith(mockManager, [2]);
+      });
+
       it('should add websites to a user', async () => {
         await update([2, 3, 4], []);
 

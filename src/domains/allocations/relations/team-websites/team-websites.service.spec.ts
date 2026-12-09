@@ -10,6 +10,13 @@ import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
 import { Team } from 'src/domains/identity/team/team.entity';
 import { Website } from 'src/domains/inventory/website/website.entity';
+import {
+  attachWebsitesToMonitorContext,
+  detachOrphanWebsitesFromMonitorContext,
+} from '../website-monitor-context.sync';
+
+// Keeps the MONITOR context in step with the assignments, with queries of its own
+jest.mock('../website-monitor-context.sync');
 
 describe('TeamWebsitesService', () => {
   let service: TeamWebsitesService;
@@ -54,8 +61,13 @@ describe('TeamWebsitesService', () => {
     } as unknown as EntityManager;
 
     // Mock the OutboxService
+    const putInOutbox = jest.fn().mockResolvedValue(undefined);
     const mockOutboxService = {
-      putInOutbox: jest.fn().mockResolvedValue(undefined),
+      putInOutbox,
+      // The same events in one write: forwarded, so that each is checked the same way
+      putManyInOutbox: jest.fn(async (manager: EntityManager, events: unknown[]) => {
+        for (const event of events) await putInOutbox(manager, event);
+      }),
     };
 
     // Mock the Repository
@@ -152,6 +164,17 @@ describe('TeamWebsitesService', () => {
             websiteIds: [2, 3],
           },
         });
+      });
+
+      it('should keep the MONITOR context in step with what was added and removed', async () => {
+        mockTeamWebsitesRepo.find
+          .mockResolvedValueOnce([{ websiteId: 2, teamId: 1 }])
+          .mockResolvedValueOnce([]);
+
+        await service.updateTeamWebsites(1, [5], [2]);
+
+        expect(attachWebsitesToMonitorContext).toHaveBeenCalledWith(mockManager, [5]);
+        expect(detachOrphanWebsitesFromMonitorContext).toHaveBeenCalledWith(mockManager, [2]);
       });
 
       it('should add and remove websites in the same call', async () => {
