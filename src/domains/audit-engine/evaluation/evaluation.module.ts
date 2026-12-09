@@ -6,6 +6,8 @@ import { EvaluationController } from './evaluation.controller';
 import { Page } from 'src/domains/inventory/page/page.entity';
 import { AccessibilityStatementModule } from 'src/domains/compliance/accessibility-statement/accessibility-statement.module';
 import { EvaluationRepository } from './evaluation.repository';
+import { EvaluationCancellationController } from './cancellation/evaluation-cancellation.controller';
+import { EvaluationCancellationService } from './cancellation/evaluation-cancellation.service';
 
 import { RedisModule } from 'src/redis/redis.module';
 import { ClickhouseModule } from 'src/core/clickhouse/clickhouse.module';
@@ -101,6 +103,7 @@ export const EvaluationTableConfigProvider: Provider = {
     PrivatePageExtractorProcessor,
     QuarterlyPageExtractorProcessor,
     GlobalEvaluationRunService,
+    EvaluationCancellationService,
     EvaluationPublicDlqProcessor,
     EvaluationPrivateDlqProcessor,
     Logger,
@@ -114,6 +117,6 @@ export const EvaluationTableConfigProvider: Provider = {
     EvaluationPrivateEventsListener,
     EvaluationPublicEventsListener,
   ],
-  controllers: [EvaluationController],
+  controllers: [EvaluationController, EvaluationCancellationController],
 })
 export class EvaluationModule {}

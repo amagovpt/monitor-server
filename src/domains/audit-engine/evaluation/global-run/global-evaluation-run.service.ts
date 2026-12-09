@@ -78,6 +78,14 @@ export class GlobalEvaluationRunService {
     );
   }
 
+  /** A cancelled run is a failed one, with the reason saying so. */
+  async cancel(): Promise<void> {
+    await this.runs.update(
+      { type, status: In([PENDING, IN_PROGRESS]) },
+      { status: FAILED, errorMessage: 'cancelada', finishedAt: new Date() },
+    );
+  }
+
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'global-evaluation-finish' })
   async finishIfDone(): Promise<void> {
     const run = await this.runs.findOneBy({ type, status: IN_PROGRESS });
