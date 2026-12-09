@@ -33,6 +33,10 @@ export class Outbox {
   @Column({ name: 'error_reason', nullable: true })
   errorReason: string;
 
+  /** When it was last sent, or a worker started on it */
+  @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
+  startedAt: Date;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

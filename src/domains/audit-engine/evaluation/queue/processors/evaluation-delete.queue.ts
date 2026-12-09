@@ -24,19 +24,15 @@ export class EvaluationDeleteWorker extends WorkerHost {
   }
 
   async process(job: Job<ResourceJobData>): Promise<{ success: true }> {
-    const { payload } = job.data;
+    const { outboxId, payload } = job.data;
+    await this.outboxRepository.update(outboxId, {
+      status: OutboxStatus.PROCESSING,
+      startedAt: new Date(),
+    });
 
     await this.evaluationRegistry.execute(payload.action, payload);
 
     return { success: true };
-  }
-
-  @OnWorkerEvent('active')
-  async onActive(job: Job) {
-    console.log(`🏃 Job ${job.id} começou a ser processado.`);
-    await this.outboxRepository.update(job.data.outboxId, {
-      status: OutboxStatus.PROCESSING,
-    });
   }
 
   @OnWorkerEvent('completed')
@@ -46,11 +42,12 @@ export class EvaluationDeleteWorker extends WorkerHost {
     });
   }
 
+  /** The message stays processing: the relayer sends it again, or gives up on it. */
   @OnWorkerEvent('failed')
   async onFailed(job: Job, error: Error) {
     console.error(`❌ Job ${job.id} falhou: ${error.message}`);
     await this.outboxRepository.update(job.data.outboxId, {
-      status: OutboxStatus.FAILED,
+      errorReason: error.message,
     });
   }
 }
