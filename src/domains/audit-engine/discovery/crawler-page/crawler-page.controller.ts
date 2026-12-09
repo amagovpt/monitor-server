@@ -1,4 +1,15 @@
-import { Controller, Get, Body, Delete, HttpCode, HttpStatus, ParseIntPipe, Param, Query, Post } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Body,
+  Delete,
+  HttpCode,
+  HttpStatus,
+  ParseIntPipe,
+  Param,
+  Query,
+  Post,
+} from '@nestjs/common';
 import { CrawlerPageService } from './crawler-page.service';
 
 import { CrawlerPageDeleteDTO } from './dto/crawler-page-delete.dto';
@@ -12,6 +23,7 @@ import { CrawlPagesResponseDTO } from './dto/crawler-page-response.dto';
 import { CrawlerPageImportDTO } from './dto/crawler-page-import.dto';
 import { CrawlerRequestDTO } from './dto/request/cralwer-request.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { WEBSITE_EDITOR, WEBSITE_VIEWER } from 'src/core/authorization/policies/website.policies';
 
 @DiscoveryDocs.controller()
 @Controller('discovery/websites/:websiteId/crawler/:crawlerId')
@@ -22,11 +34,7 @@ export class CrawlerPageController {
   @Get('')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
   async getCrawlPages(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -49,11 +57,7 @@ export class CrawlerPageController {
   @Delete('')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_edit',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_EDITOR,
   })
   async deleteCrawlPages(
     @CurrentUser() user: AuthenticatedUser,
@@ -75,11 +79,7 @@ export class CrawlerPageController {
   @Post('pages')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-    objectType: 'website',
-    action: 'can_edit',
-    resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-  },
+    fga: WEBSITE_EDITOR,
   })
   async importCrawlerPages(
     @CurrentUser() user: AuthenticatedUser,
