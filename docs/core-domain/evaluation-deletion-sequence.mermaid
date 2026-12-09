@@ -1,116 +1,45 @@
 sequenceDiagram
     autonumber
-    actor Client as Client / Frontend
-    participant Controller as API Controller
-    participant Service as EvaluationService
-    participant EvalRepo as EvaluationsRepository
-    participant OutboxSvc as OutboxService
-    participant PG as PostgreSQL (OLTP)
-    participant Relay as Outbox Relay (Poller / CDC)
-    participant BullMQ as BullMQ (Redis Queue)
-    participant Worker as StorageCleanupWorker
-    participant Storage as Storage (Local / S3)
-    participant Stream as Redis Stream (Deletions Buffer)
-    participant BatchWorker as EvaluationBatchWorker
-    participant IngestionWorker as ClickHouseIngestionWorker
-    participant CH as ClickHouse (OLAP)
+    actor Client
+    participant API as monitor-server
+    participant PG as PostgreSQL
+    participant Relay as Outbox relayer
+    participant Queue as evaluation-resource-queue
+    participant Cleanup as EvaluationDeleteWorker
+    participant Storage as Storage (S3)
+    participant CH as ClickHouse
 
-    %% 1. Synchronous Transactional Boundary
+    alt Not frozen (ADMIN or MONITOR with can_manage)
+        Client->>API: DELETE /evaluations/website/:websiteId/page/:pageId/evaluation/:id
+    else Frozen (ADMIN with can_manage and a destruction challenge)
+        Client->>API: DELETE .../evaluation/:id/frozen/:challengeKey
+    end
+
+    API->>PG: Find the evaluation in the context of the user
+
     rect 
-    Note over Client, PG: 1. Synchronous Transactional Boundary (ACID)
-    Client->>Controller: DELETE /evaluations/:id
-    activate Controller
-    Controller->>Service: deleteEvaluation(id)
-    activate Service
-
-    Service->>PG: Begin Transaction (Shared Context)
-    Service->>EvalRepo: deleteEvaluation(id, txContext)
-    EvalRepo->>PG: UPDATE evaluations SET deleted_at = now()
-    
-    Service->>OutboxSvc: publish('PROCESS_DELETE_EVALUATION', payload, txContext)
-    OutboxSvc->>PG: INSERT INTO outbox_messages (PENDING)
-    
-    Service->>PG: Commit Transaction
-    Service-->>Controller: Success
-    deactivate Service
-    Controller-->>Client: 204 No Content
-    deactivate Controller
+        Note over API,PG: One transaction, shared with the quarterly closure
+        API->>PG: Read the storage keys of its artifacts
+        API->>PG: DELETE the evaluation (hard delete)
+        API->>PG: INSERT outbox message EVALUATION_DELETED
     end
 
-    %% 2. Reliable Dispatch to BullMQ
-    rect
-    Note over PG, Worker: 2. Reliable Dispatch (Deduplicated via Deterministic jobId)
-    Relay->>PG: Poll unprocessed records (FOR UPDATE SKIP LOCKED)
-    Relay->>BullMQ: Add job (jobId = outboxId, payload)
-    BullMQ-->>Relay: Enqueued ACK
-    Relay->>OutboxSvc: markAsDispatched(outboxId)
-    OutboxSvc->>PG: UPDATE outbox_messages SET status = DISPATCHED
-    BullMQ->>Worker: Consume Job
+    Relay->>PG: Read pending messages (every 5 seconds)
+    Relay->>Queue: Add job (jobId = outbox id)
+    Queue->>Cleanup: Consume
+    Cleanup->>PG: Outbox message PROCESSING, started_at
+    Cleanup->>Storage: Delete the files
+    alt Not frozen
+        Cleanup->>CH: Insert is_deleted = 1 rows into evaluations_temp
+    else Frozen
+        Cleanup->>CH: Delete from evaluations, evaluations_temp and latest_page_evaluations
+        Cleanup->>CH: The previous evaluation of the page becomes the latest again
     end
 
-    %% 3. Fast Cleanup & Stream Buffering
-    rect    
-    Note over Worker, Stream: 3. Storage Deletion & Buffer to Redis Stream
-    activate Worker
-
-    %% Storage Deletion
-    Note over Worker, Storage: Deterministic Path Resolution
-    Worker->>Storage: Delete physical artifact files
-    Storage-->>Worker: Acknowledge (noop if already absent)
-
-    %% Append to Redis Stream
-    Worker->>Stream: XADD stream:evaluations:deleted (evaluationId)
-    Stream-->>Worker: Entry ID
-
-    Worker-->>BullMQ: Complete Job (ACK)
-    deactivate Worker
+    alt Success
+        Cleanup->>PG: Outbox message COMPLETED
+    else Failure
+        Cleanup->>PG: Keep PROCESSING and record the error
     end
 
-    %% 4. Asynchronous ClickHouse Micro-Batching
-    rect 
-    Note over Stream, BatchWorker: 4. ClickHouse Micro-Batching (Threshold: N items OR 20 mins)
-    activate BatchWorker
-    loop Check Periodic Trigger
-        BatchWorker->>Stream: XLEN stream:evaluations:deleted (ou verifica delta/tempo)
-        Stream-->>BatchWorker: Current pending count
-        
-        alt Condition Met: Count >= 500 OR Timeout >= 20m
-        BatchWorker->>Stream: XREADGROUP ... COUNT 500 STREAMS stream:evaluations:deleted >
-        Stream-->>BatchWorker: Raw entries (up to 500)
-        Note over Stream, BatchWorker: Generate idempotentKey = hash(first_id + "_" + last_id)
-        BatchWorker->>Stream: XADD stream:evaluations:deletedBucket (idempotentKey, batchIds)
-        Stream-->>BatchWorker: Entry ID
-        BatchWorker->>Stream: XACK stream:evaluations:deleted (Ack read IDs)
-    else Condition Not Met
-        Note over Stream, BatchWorker: Standby / wait until threshold or timeout is reached
-    end
-    end
-    deactivate BatchWorker
-    end
-
-    %% 5. Ingestion of Deterministic Buckets into ClickHouse
-    rect
-    Note over Stream, CH: 5. Ingestion of Deterministic Buckets into ClickHouse
-    activate IngestionWorker
-    
-    loop Check Pending Buckets
-        IngestionWorker->>Stream: XLEN stream:evaluations:deletedBucket
-        Stream-->>IngestionWorker: Current bucket count
-        
-        alt Buckets Available (XLEN >= 1)
-            IngestionWorker->>Stream: XREADGROUP ... COUNT 1 STREAMS stream:evaluations:deletedBucket >
-            Stream-->>IngestionWorker: Sealed bucket (idempotentKey, batchIds)
-            
-            Note over IngestionWorker, CH: Idempotent batch insertion
-            IngestionWorker->>CH: Batch INSERT (Tombstones) SETTINGS insert_deduplication_token = :idempotentKey
-            CH-->>IngestionWorker: Acknowledge (Single compact part written / deduplicated)
-            
-            IngestionWorker->>Stream: XACK stream:evaluations:deletedBucket (Ack processed bucket ID)
-            Stream-->>IngestionWorker: Ack confirmed
-        else No Buckets Available (XLEN == 0)
-            Note over IngestionWorker: Standby / wait for next poll cycle
-        end
-    end
-    
-    deactivate IngestionWorker
-    end
+    Note over Relay,Queue: Processing for 5 minutes with no job: sent again, up to 5 times, then to outbox-dlq and FAILED. The same applies to authorization messages.

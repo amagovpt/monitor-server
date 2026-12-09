@@ -1,5 +1,10 @@
+%% Private pipeline, also used by the quarterly queue.
+%% The public pipeline has no Phase 5: Monitor evaluations are not sent to ClickHouse.
+%% Jobs that stall for good are rolled back too, and their page marked FAILED.
 graph TD
-    Start(["Job Start / BullMQ Retry"]) --> Step1
+    Start(["Job Start / BullMQ Retry"]) --> Claim{"0. Take the page<br/>RUNNING + started_at"}
+    Claim -->|"Another job has it"| Skip(["Return at once"])
+    Claim -->|"Ours, or a retry"| Step1
 
     subgraph "Phase 1: Volatile Execution"
         Step1["1. Evaluation (or throw) <br/>Evaluation Engine - Progress: 30%"]
@@ -34,7 +39,7 @@ graph TD
     end
 
     subgraph "Phase 6: Finalization & Events"
-        Step6c --> EmitEvent["Emmit event 'Complete'"]
+        Step6c --> EmitEvent["Emit event 'Complete'"]
         EmitEvent --> ReturnDTO(["Return EvaluationDTO"])
     end
 

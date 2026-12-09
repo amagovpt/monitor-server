@@ -1,29 +1,25 @@
 graph TD
-    %% Ingestion
-    Input[Data Sources] --> RedisStream[Redis Stream]
+    Worker["monitor-evaluations, AMS evaluations only"] -->|"XADD"| Stream[("Redis Stream analytics:evaluation:buffer")]
+    Stream -->|"XREADGROUP, XACK"| Consumer["EvaluationConsumer: batches of 1000 or every 60s"]
+    Consumer -->|"invalid JSON"| Dead[("analytics:evaluation:buffer:dead")]
 
-    subgraph Ingestion_Layer [Ingestion Layer]
-        RedisStream --> |Consume| Batch[Batch Consumer]
-        Batch --> |"XACK"| RedisStream
-        RedisStream --> |"Recurrent Fail"| DLQ[Dead Letter Queue]
+    subgraph ClickHouse
+        Temp[("evaluations_temp: current quarter, replaceable rows")]
+        Final[("evaluations: closed quarters")]
+        Latest[("latest_page_evaluations")]
     end
 
-    subgraph ClickHouse_DB [ClickHouse DB]
-        Batch --> LogTable[Raw Evaluations Append-Only]
-        
-        %% Transformation
-        LogTable --> |"Materialized View Triggers"| MVs[Snapshots MVs]
-        
-        subgraph Snapshots [Materialized Snapshots]
-            Global[Global]
-            Web[Websites]
-            Pag[Pages]
-            Dir[Directories]
-            Ent[Institutions]
-        end
-        
-        MVs --> Global & Web & Pag & Dir & Ent
-    end
+    Consumer --> Temp
+    Temp -->|"quarterly closure: latest evaluation of each page"| Final
+    Final -->|"materialized view"| Latest
 
-    %% Query
-    Global & Web & Pag & Dir & Ent --> Consult[Analytics API - Read Optimized]
+    Removal["Evaluation removal"] -->|"is_deleted = 1, rows not yet migrated"| Temp
+    Frozen["Removal of a frozen evaluation"] -->|"delete rows"| Temp
+    Frozen -->|"delete rows"| Final
+    Frozen -->|"restore the previous one"| Latest
+    Rollback["Metrics rollback"] -->|"delete rows"| Temp
+    Closure["Quarterly closure"] -->|"is_migrated = 1"| Temp
+
+    Temp --> API[Analytics queries]
+    Final --> API
+    Latest --> API

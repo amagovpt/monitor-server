@@ -6,39 +6,35 @@ graph TD
     Observatory((Observatory Analytics Dashboard))
 
     subgraph Monitor_System [Monitor Server System]
-        API_SVC[API Service Container - NestJS]
-        Worker_Svc[Evaluation Worker Container]
-        Batch_Svc[Batch Processor Container]
+        API_SVC["monitor-server (NestJS): API, SSE, crons, page extractors, crawlers, ClickHouse consumer"]
+        Worker_Svc["monitor-evaluations: evaluation workers"]
         AuthZ[OpenFGA Container]
-        
+
         subgraph Data_Storage [Data Storage]
             BullMQ[(Redis: BullMQ Jobs)]
-            Stream[(Redis: Streams Buffer)]
-            ClickHouse[(ClickHouse Database)]
-            MYSQL[(PostgreSQL Database)]
-            FGA_DB[(OpenFGA MySQL Database)]
+            Stream[(Redis: Stream Buffer)]
+            ClickHouse[(ClickHouse)]
+            PG[(PostgreSQL)]
+            S3[(S3 Object Storage)]
+            FGA_DB[(OpenFGA Database)]
         end
     end
 
-    %% Technical Flows
     User -->|HTTPS/REST| API_SVC
     MyMonitorUser -->|HTTPS/REST| API_SVC
     StudyMonitorUser -->|HTTPS/REST| API_SVC
     Observatory -->|HTTPS/REST| API_SVC
-    
-    %% Authorization
+
     API_SVC -->|Check Permissions| AuthZ
     AuthZ -->|Read Tuples| FGA_DB
-    
-    %% Job vs Stream Flows
-    API_SVC -->|Enqueue Task| BullMQ
-    BullMQ -->|Process Job| Worker_Svc
-    Worker_Svc -->|Publish Log| Stream
-    
-    %% Analytical Processing
-    Stream -->|Consumes from Stream| Batch_Svc
-    Batch_Svc -->|Bulk Insert| ClickHouse
-    Batch_Svc -->|ACK| Stream
-    
-    API_SVC -->|CRUD Operations| MYSQL
-    API_SVC -->|OLAP Queries| ClickHouse
+
+    API_SVC -->|Enqueue Jobs| BullMQ
+    BullMQ -->|Evaluation Jobs| Worker_Svc
+    Worker_Svc -->|Results and Page Status| PG
+    Worker_Svc -->|Reports| S3
+    Worker_Svc -->|AMS Metrics| Stream
+
+    Stream -->|Consumed| API_SVC
+    API_SVC -->|Batch Insert and OLAP Queries| ClickHouse
+    API_SVC -->|CRUD and Outbox| PG
+    API_SVC -->|Read and Delete Reports| S3
