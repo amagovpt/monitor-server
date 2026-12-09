@@ -1,72 +1,53 @@
-import { Controller, Get, Post, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, HttpCode, HttpStatus } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { CurrentUser } from 'src/core/authorization/decorators/current-user.decorator';
+import { AuthenticatedUser } from '../authentication/interfaces/types';
+import { BoardAccessService } from './board/board-access.service';
+import { boardRoute } from './board/board.module';
 import { QueueMetricsService } from './queue-metrics.service';
-import { QueueManagementService } from './queue-management.service';
 import { RoleSlug } from '../authentication/interfaces/types';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { AMS_ROLE_MANAGER, AMS_ROLE_VIEWER } from 'src/core/authorization/policies/role.policies';
+import { BoardAccessResponseDTO } from './dto/board-access-response.dto';
+import { QueueMetricsResponseDTO } from './dto/queue-metrics-response.dto';
+import { QueueDocs } from './queue.swagger';
 
+@QueueDocs.controller()
 @Controller('queues')
 export class QueuesController {
   constructor(
     private readonly queueMetricsService: QueueMetricsService,
-    private readonly queueManagementService: QueueManagementService,
+    private readonly boardAccess: BoardAccessService,
+    private readonly config: ConfigService,
   ) {}
 
   /**
-   * GET /queues/metrics
-   * Retorna o estado operacional e métricas completas de todas as filas em paralelo.
+   * POST /queues/board-access
+   * A single-use link, valid for 30 seconds, that opens the queue dashboard in the browser.
    */
+  @QueueDocs.openBoard()
+  @Post('board-access')
+  @HttpCode(HttpStatus.OK)
+  @Protected({
+    roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_MANAGER,
+  })
+  async openBoard(@CurrentUser() user: AuthenticatedUser): Promise<BoardAccessResponseDTO> {
+    const ticket = await this.boardAccess.createTicket(user.id);
+    return { url: `${boardRoute(this.config)}/enter?ticket=${ticket}` };
+  }
+
+  /**
+   * GET /queues/metrics
+   * Avaliações em espera, em curso e com erro: AMS, MyMonitor e avaliação trimestral.
+   */
+  @QueueDocs.getMetrics()
   @Get('metrics')
   @Protected({
     roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_VIEWER,
   })
-  async getMetrics() {
-    return await this.queueMetricsService.getDetailedMetrics();
-  }
-
-  /**
-   * GET /queues/:queueName/active
-   * Lista os jobs ativos correntes de uma fila específica.
-   */
-  @Get(':queueName/active')
-  @Protected({
-    roles: [RoleSlug.ADMIN],
-  })
-  async getActiveJobs(@Param('queueName') queueName: string) {
-    // Podes passar paginação opcional via Query params se desejado
-    return await this.queueManagementService.getActiveJobs(queueName, 0, 19);
-  }
-
-  /**
-   * POST /queues/:queueName/jobs/:jobId/cancel
-   * Cancela um job específico numa fila (enviando sinal cooperativo / remoção).
-   */
-  @Post(':queueName/jobs/:jobId/cancel')
-  @HttpCode(HttpStatus.OK)
-  @Protected({
-    roles: [RoleSlug.ADMIN],
-  })
-  async cancelJob(
-    @Param('queueName') queueName: string,
-    @Param('jobId') jobId: string,
-    @Body('reason') reason?: string,
-  ) {
-    await this.queueManagementService.cancelJob(
-      queueName,
-      jobId,
-      reason || 'Cancelado manualmente via API',
-    );
-  }
-
-  /**
-   * POST /queues/:queueName/cancel-pending
-   * Cancela apenas os trabalhos que ainda não começaram (waiting e delayed) numa fila específica.
-   */
-  @Post(':queueName/cancel-pending')
-  @HttpCode(HttpStatus.OK)
-  @Protected({
-    roles: [RoleSlug.ADMIN],
-  })
-  async cancelPendingJobs(@Param('queueName') queueName: string) {
-    return await this.queueManagementService.cancelPendingJobsInQueue(queueName);
+  async getMetrics(): Promise<QueueMetricsResponseDTO> {
+    return await this.queueMetricsService.getEvaluationMetrics();
   }
 }
