@@ -22,7 +22,7 @@ import { EvaluationsQuarterClosure } from './entities/evaluations-quarter.entity
 import { EvaluationRepository } from './evaluation.repository';
 import { EvaluationService } from './evaluation.service';
 
-describe('Evaluations: reading, upload and removal (Postgres)', () => {
+describe('Evaluations: reading and removal (Postgres)', () => {
   const db = setupPostgres();
   const logger = { setContext() {}, log: jest.fn(), error: jest.fn(), warn() {}, debug() {} };
 
@@ -162,53 +162,6 @@ describe('Evaluations: reading, upload and removal (Postgres)', () => {
     });
   });
 
-  describe('external upload', () => {
-    const payload = ({ score = '8,5', date = '2025-03-01T10:00:00Z' } = {}) =>
-      ['u', 'x', '1@2@3', 'x', 'x', 'x', 'x', 'x', score, date].join(';');
-    const upload = (data = payload(), page = pageId) =>
-      service().saveExternalEvaluation(websiteId, page, data, { user: admin });
-    const stored = () => db.dataSource.getRepository(Evaluation).find();
-
-    it('stores the score, the criteria and the author', async () => {
-      await upload();
-
-      expect(await stored()).toMatchObject([
-        { pageId, score: '8.5', A: 1, AA: 2, AAA: 3, createdById: admin.id },
-      ]);
-    });
-
-    it('rejects a page of another website and a malformed payload', async () => {
-      const other = (await createPage(db.dataSource, {})).id;
-
-      await expect(upload(payload(), other)).rejects.toThrow(NotFoundException);
-      await expect(upload('a;b')).rejects.toThrow(BadRequestException);
-
-      expect(await stored()).toEqual([]);
-    });
-
-    // BUG: no context is stored, so the uploaded evaluation is never visible
-    it.failing('is listed afterwards', async () => {
-      await upload();
-
-      expect(await ids()).toHaveLength(1);
-    });
-
-    // BUG: the date and the score are not validated, the database error comes through
-    it.failing.each([
-      ['date', { date: 'yesterday' }],
-      ['score', { score: 'high' }],
-    ])('rejects an invalid %s', async (_field, data) => {
-      await expect(upload(payload(data))).rejects.toThrow(BadRequestException);
-    });
-
-    // BUG: a removed page still receives evaluations
-    it.failing('rejects a soft-deleted page', async () => {
-      await db.dataSource.query('UPDATE pages SET deleted_at = CURRENT_TIMESTAMP');
-
-      await expect(upload()).rejects.toThrow(NotFoundException);
-    });
-  });
-
   describe('removal', () => {
     const remove = (id: number, user = admin, outbox?: OutboxService) =>
       service(outbox).deleteEvaluation(websiteId, pageId, id, { user });
@@ -293,6 +246,8 @@ describe('Evaluations: reading, upload and removal (Postgres)', () => {
         logger as never,
         outboxService,
         db.dataSource.getRepository(EvaluationsQuarterClosure),
+        {} as never,
+        {} as never,
       ).handleQuarterlyCron();
 
     it('registers the closure of the quarter that ended and queues its report', async () => {

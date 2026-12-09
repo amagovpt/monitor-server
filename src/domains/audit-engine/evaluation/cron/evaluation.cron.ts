@@ -1,5 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import { CronJob } from 'cron';
+import { DEFAULT_QUARTERLY_EVALUATION_CRON } from 'src/core/config-app/quarterly.config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { OutboxService } from 'src/core/outbox/outbox.service';
 import { EvaluationsQuarterClosure } from '../entities/evaluations-quarter.entity';
@@ -7,6 +10,49 @@ import { Repository } from 'typeorm';
 import { ResourceTypes } from '../queue/payload.types';
 import { ACTION_REGISTRY } from '../registry/registry.keys';
 import { GlobalEvaluationInitiationStrategy } from '../strategies/initiation/global-evaluation-initiation.strategy';
+
+// 02:00, so that the last evaluations of the quarter already reached ClickHouse.
+// Fixed: what the closure keeps depends on the quarter it runs in.
+const CLOSURE_CRON = '0 2 1 1,4,7,10 *';
+
+/**
+ * A task scheduled at start-up only if its flag is on. Registered here rather than with
+ * `@Cron`, which is read before the configuration is loaded.
+ */
+abstract class QuarterlyTask implements OnModuleInit, OnModuleDestroy {
+  private job?: CronJob;
+
+  constructor(
+    protected readonly logger: Logger,
+    protected readonly config: ConfigService,
+    private readonly scheduler: SchedulerRegistry,
+  ) {}
+
+  protected abstract readonly name: string;
+  protected abstract readonly enabledBy: string;
+  protected abstract expression(): string;
+  abstract handleQuarterlyCron(): Promise<void>;
+
+  onModuleInit(): void {
+    if (String(this.config.get(this.enabledBy)) !== 'true') {
+      this.logger.log(`${this.name} disabled (${this.enabledBy} is not true)`);
+      return;
+    }
+
+    this.job = CronJob.from({
+      cronTime: this.expression(),
+      timeZone: 'Europe/Lisbon',
+      onTick: () => this.handleQuarterlyCron(),
+    });
+    this.scheduler.addCronJob(this.name, this.job);
+    this.job.start();
+    this.logger.log(`${this.name} enabled, next run: ${this.job.nextDate().toISO()}`);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.job?.stop();
+  }
+}
 
 /** The quarter that ended before the one of the given date, in Lisbon. */
 function closedQuarter(date: Date): number {
@@ -17,19 +63,25 @@ function closedQuarter(date: Date): number {
 }
 
 @Injectable()
-export class QuarterReportService {
+export class QuarterReportService extends QuarterlyTask {
+  protected readonly name = 'quarterly-report';
+  protected readonly enabledBy = 'QUARTERLY_CLOSURE_ENABLED';
+
   constructor(
-    private readonly logger: Logger,
+    logger: Logger,
     private readonly outboxService: OutboxService,
     @InjectRepository(EvaluationsQuarterClosure)
     private readonly evaluationsQuarterClosureRepository: Repository<EvaluationsQuarterClosure>,
-  ) {}
+    config: ConfigService,
+    scheduler: SchedulerRegistry,
+  ) {
+    super(logger, config, scheduler);
+  }
 
-  // 02:00, so that the last evaluations of the quarter already reached ClickHouse
-  @Cron('0 2 1 1,4,7,10 *', {
-    name: 'quarterly-report',
-    timeZone: 'Europe/Lisbon',
-  })
+  protected expression(): string {
+    return CLOSURE_CRON;
+  }
+
   async handleQuarterlyCron() {
     this.logger.log('A iniciar a execução da tarefa trimestral...');
 
@@ -62,20 +114,29 @@ export class QuarterReportService {
   }
 }
 
-/** The global evaluation of the AMS pages, two and a half weeks before the quarter ends. */
+/**
+ * The global evaluation of the AMS pages, by default two and a half weeks before the
+ * quarter ends: what is left of it is the time users have to choose, by removing, which
+ * evaluations are kept.
+ */
 @Injectable()
-export class QuarterlyEvaluationService {
-  constructor(
-    private readonly logger: Logger,
-    private readonly globalEvaluation: GlobalEvaluationInitiationStrategy,
-  ) {}
+export class QuarterlyEvaluationService extends QuarterlyTask {
+  protected readonly name = 'quarterly-evaluation';
+  protected readonly enabledBy = 'QUARTERLY_EVALUATION_ENABLED';
 
-  // 14 March, June, September and December: what is left of the quarter is the time
-  // users have to choose, by removing, which evaluations are kept
-  @Cron('0 2 14 3,6,9,12 *', {
-    name: 'quarterly-evaluation',
-    timeZone: 'Europe/Lisbon',
-  })
+  constructor(
+    logger: Logger,
+    private readonly globalEvaluation: GlobalEvaluationInitiationStrategy,
+    config: ConfigService,
+    scheduler: SchedulerRegistry,
+  ) {
+    super(logger, config, scheduler);
+  }
+
+  protected expression(): string {
+    return this.config.get<string>('QUARTERLY_EVALUATION_CRON', DEFAULT_QUARTERLY_EVALUATION_CRON);
+  }
+
   async handleQuarterlyCron() {
     this.logger.log('A iniciar a avaliação global trimestral...');
 
