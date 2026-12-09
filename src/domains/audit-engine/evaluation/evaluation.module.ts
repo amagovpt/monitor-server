@@ -41,6 +41,7 @@ import { EvaluationArtifact } from './entities/evaluation-artifacts.entity';
 import { Outbox } from 'src/core/outbox/outbox.entity';
 import { EvaluationRegistry } from './registry/evaluation.registry';
 import { EvaluationDeleteWorker } from './queue/processors/evaluation-delete.queue';
+import { EvaluationRollbackWorker } from './queue/processors/evaluation-rollback.queue';
 import { QuarterClosureService } from './closure/quarter-closure.service';
 import { QuarterlyEvaluationService, QuarterReportService } from './cron/evaluation.cron';
 import { EvaluationsQuarterClosure } from './entities/evaluations-quarter.entity';
@@ -92,6 +93,7 @@ export const EvaluationTableConfigProvider: Provider = {
     EvaluationRepository,
     EvaluationRegistry,
     EvaluationDeleteWorker,
+    EvaluationRollbackWorker,
     QuarterClosureService,
     QuarterReportService,
     QuarterlyEvaluationService,

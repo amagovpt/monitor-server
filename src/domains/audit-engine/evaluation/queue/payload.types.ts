@@ -42,6 +42,8 @@ export interface EvaluationPayload extends BasePayload<typeof ResourceTypes.EVAL
   websiteId: number;
   pageId: number;
   evaluationDate: string;
+  /** Its analytics data may already be in the final tables */
+  frozen?: boolean;
   /** Read before the removal: the artifact rows are cascade deleted with the evaluation. */
   storageKeys: string[];
 }

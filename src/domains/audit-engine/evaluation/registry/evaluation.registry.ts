@@ -7,7 +7,10 @@ import {
 import { ACTION_REGISTRY } from './registry.keys';
 import { CLICKHOUSE_CLIENT } from 'src/core/clickhouse/clickhouse.constants';
 import { ClickHouseClient } from '@clickhouse/client';
-import { EVALUATION_DELETE_QUERY } from '../queries/evaluation-delete.queries';
+import {
+  EVALUATION_DELETE_QUERY,
+  FROZEN_EVALUATION_DELETE_QUERIES,
+} from '../queries/evaluation-delete.queries';
 import { EvaluationStorage } from '../contracts/evaluation-storage.contract';
 import { QuarterClosureService } from '../closure/quarter-closure.service';
 import type { EvaluationIdentifier } from '../types';
@@ -34,6 +37,17 @@ export class EvaluationRegistry {
       };
       await this.evaluationStore.delete(evaluationIdentifier, payload.storageKeys);
       // delete from ClickHouse related to the evaluation
+      if (payload.frozen) {
+        const query_params = {
+          evaluationId: payload.resourceId,
+          websiteId: payload.websiteId,
+          pageId: payload.pageId,
+        };
+        for (const query of FROZEN_EVALUATION_DELETE_QUERIES) {
+          await this.clickHouseClient.command({ query, query_params });
+        }
+        return;
+      }
       await this.clickHouseClient.command({
         query: EVALUATION_DELETE_QUERY,
         query_params: {
@@ -53,8 +67,7 @@ export class EvaluationRegistry {
     payload: ResourceRegistryHandlers[K],
   ): Promise<void> {
     const handler = this.registry[type as keyof typeof this.registry] as
-      | ((payload: ResourceRegistryHandlers[K]) => Promise<void>)
-      | undefined;
+      ((payload: ResourceRegistryHandlers[K]) => Promise<void>) | undefined;
     if (!handler) throw new Error(`No handler for resource: ${type}`);
     await handler(payload);
   }

@@ -7,7 +7,7 @@ import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EVALUATION_DELETE_ROLLBACK_QUERY } from 'src/domains/audit-engine/evaluation/queries/evaluation-delete.queries';
 
 export interface EvaluationRollbackJobData {
-  evaluationId: string;
+  evaluationId: number;
 }
 @Processor(QUEUE_NAMES.EVAL_PRIVATE_ROLLBACK)
 export class EvaluationRollbackWorker extends WorkerHost {
@@ -24,7 +24,7 @@ export class EvaluationRollbackWorker extends WorkerHost {
     const attemptNumber = job.attemptsMade;
 
     try {
-      await this.clickHouseClient.query({
+      await this.clickHouseClient.command({
         query: EVALUATION_DELETE_ROLLBACK_QUERY,
         query_params: {
           evaluationId,

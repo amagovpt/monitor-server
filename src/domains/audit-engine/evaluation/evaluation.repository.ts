@@ -286,6 +286,7 @@ export class EvaluationRepository extends ContextAwareRepository<
         websiteId: websiteId,
         pageId: evaluation.pageId,
         evaluationDate: evaluation.evaluationDate?.toString() ?? '',
+        frozen: !!evaluation.frozenAt,
         storageKeys: artifacts.map((artifact) => artifact.storageKey),
       },
     });
