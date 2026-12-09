@@ -2,6 +2,10 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: Monitor Server v2 - S3 3-Tier Lifecycle & Least-Privilege IAM Service User
 
 Parameters:
+  UploadAllowedOrigins:
+    Type: CommaDelimitedList
+    Description: Endereços do AMS (como no browser) que podem enviar relatórios para o S3
+    Default: '*'
   ProjectPrefix:
     Type: String
     Default: accessmonitor
@@ -28,10 +32,33 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      # O browser envia os relatórios com um URL assinado pelo servidor
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods:
+              - PUT
+            AllowedOrigins: !Ref UploadAllowedOrigins
+            AllowedHeaders:
+              - content-type
+            MaxAge: 3000
       LifecycleConfiguration:
         Rules:
-          - Id: ThreeTierAuditSnapshotLifecycle
+          # Relatórios enviados que falharam ou nunca foram confirmados
+          - Id: ExpireEvaluationUploads
             Status: Enabled
+            Prefix: evaluations_upload/
+            ExpirationInDays: 7
+          - Id: EvaluationsTieringLifecycle
+            Status: Enabled
+            Prefix: evaluations/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 90
+              - StorageClass: GLACIER_IR
+                TransitionInDays: 365
+          - Id: BackupsTieringLifecycle
+            Status: Enabled
+            Prefix: backups/
             Transitions:
               - StorageClass: STANDARD_IA
                 TransitionInDays: 90
@@ -56,6 +83,12 @@ Resources:
               - s3:GetObject
               - s3:DeleteObject
             Resource: !Sub ${AuditSnapshotsBucket.Arn}/*
+          # Sem isto, o S3 responde "acesso negado" a um ficheiro que não existe
+          - Sid: SnapshotBucketList
+            Effect: Allow
+            Action:
+              - s3:ListBucket
+            Resource: !GetAtt AuditSnapshotsBucket.Arn
 
   MonitorServerServiceUser:
     Type: AWS::IAM::User
