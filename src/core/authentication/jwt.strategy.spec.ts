@@ -1,4 +1,5 @@
 import { NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { JwtStrategy } from 'src/core/authentication/strategies/jwt.strategy';
 import { RoleSlug, RoleSlugMap } from 'src/core/authentication/interfaces/types';
@@ -26,7 +27,19 @@ describe('JwtStrategy (unit, mocked AuthService)', () => {
     jest.resetAllMocks();
     authService.verifyUserPayload.mockResolvedValue(true);
     authService.isTokenBlackListed.mockResolvedValue(false);
-    strategy = new JwtStrategy(authService as any);
+    strategy = new JwtStrategy(
+      authService as any,
+      new ConfigService({ SECRET_KEY: 'test-secret' }),
+    );
+  });
+
+  it('cannot be built without a configured secret: there is no default', () => {
+    const previous = process.env.SECRET_KEY;
+    delete process.env.SECRET_KEY;
+
+    expect(() => new JwtStrategy(authService as any, new ConfigService({}))).toThrow('SECRET_KEY');
+
+    if (previous !== undefined) process.env.SECRET_KEY = previous;
   });
 
   describe('validate: success', () => {
@@ -137,7 +150,7 @@ describe('JwtStrategy (unit, mocked AuthService)', () => {
         jest.doMock('src/core/authentication/auth.service', () => ({ AuthService: class {} }));
         Strategy = require('src/core/authentication/strategies/jwt.strategy').JwtStrategy;
       });
-      return new Strategy(authService);
+      return new Strategy(authService, new ConfigService({ SECRET_KEY: 'test-secret' }));
     }
 
     afterEach(() => {

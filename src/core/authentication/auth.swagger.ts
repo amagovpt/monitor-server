@@ -1,26 +1,18 @@
 import { applyDecorators } from '@nestjs/common';
 import {
+  ApiBearerAuth,
+  ApiBody,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
-  ApiBody,
-  ApiExtraModels,
-  getSchemaPath,
 } from '@nestjs/swagger';
 import { LocalLoginDto } from './dto/local-login.dto';
-
-class LoginResponseDto {
-  token: string;
-  amsEnv: string;
-}
+import { LoginResponseDTO } from './dto/login-response.dto';
+import { TokenResponseDTO } from './dto/token-response.dto';
 
 export const AuthDocs = {
-  controller: () =>
-    applyDecorators(
-      ApiTags('auth'),
-      ApiResponse({ status: 403, description: 'Forbidden - Insufficient permissions' }),
-      ApiResponse({ status: 500, description: 'Internal Server Error' }),
-    ),
+  controller: () => applyDecorators(ApiTags('auth')),
 
   login: () =>
     applyDecorators(
@@ -31,29 +23,22 @@ export const AuthDocs = {
       }),
       ApiResponse({
         status: 200,
-        description: 'JWT Token returned successfully',
-        schema: {
-          type: 'object',
-          properties: {
-            token: { type: 'string' },
-            amsEnv: { type: 'string' },
-          },
-        },
+        description: 'The session token and what the user can do',
+        type: LoginResponseDTO,
       }),
-      ApiResponse({
-        status: 401,
-        description: 'Unauthorized - Invalid credentials or role mismatch',
-      }),
+      ApiResponse({ status: 400, description: 'Username or password missing' }),
+      ApiResponse({ status: 401, description: 'Invalid credentials' }),
     ),
 
   logout: () =>
     applyDecorators(
-      ApiOperation({ summary: 'Invalidate the current session token' }),
-      ApiResponse({
-        status: 200,
-        description: 'Logout successful',
-        type: Boolean,
+      ApiOperation({
+        summary: 'Invalidate the current session token',
+        description: 'The token stops working at once. Safe to repeat.',
       }),
+      ApiBearerAuth(),
+      ApiResponse({ status: 200, description: 'The token was invalidated. No body' }),
+      ApiResponse({ status: 401, description: 'Missing or invalid token' }),
     ),
 
   loginGov: () =>
@@ -72,17 +57,19 @@ export const AuthDocs = {
     applyDecorators(
       ApiOperation({
         summary: 'Verify AGov Token and Issue Local JWT',
-        description: 'Callback endpoint after government authentication',
+        description:
+          'Callback endpoint after government authentication. The Gov access token comes in the query string.',
+      }),
+      ApiQuery({
+        name: 'access_token',
+        required: true,
+        description: 'Access token given by Autenticação.Gov',
       }),
       ApiResponse({
         status: 200,
         description: 'Local session established',
-        schema: {
-          type: 'object',
-          properties: {
-            token: { type: 'string' },
-          },
-        },
+        type: TokenResponseDTO,
       }),
+      ApiResponse({ status: 403, description: 'No user with that citizen card' }),
     ),
 };

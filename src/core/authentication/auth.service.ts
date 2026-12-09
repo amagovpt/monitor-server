@@ -55,7 +55,12 @@ export class AuthService {
   async loginLocal(
     username: string,
     password: string,
-  ): Promise<{ id: number; token: string; amsEnv: string; authorizationLevel: string } | null> {
+  ): Promise<{
+    id: number;
+    token: string;
+    amsEnv: string;
+    authorizationLevel: UserPermission;
+  } | null> {
     const AMS_ENV = this.configService.get<string>('AMS_ENV') ?? 'DEV';
     const user = await this.verifyUserCredentials(username, password);
     if (!user || !user.id || !user.username || !user.role || !user.uniqueHash) {
