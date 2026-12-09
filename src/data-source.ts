@@ -27,6 +27,7 @@ import { CrawlerContext } from './domains/audit-engine/discovery/crawler-website
 import { PageContext } from './domains/inventory/page/page-contexts.entity';
 import { EvaluationContext } from './domains/audit-engine/evaluation/entities/contexts-evaluation.entity';
 import { EvaluationArtifact } from './domains/audit-engine/evaluation/entities/evaluation-artifacts.entity';
+import { EvaluationUpload } from 'src/domains/audit-engine/evaluation-upload/evaluation-upload.entity';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -76,6 +77,7 @@ export const AppDataSource = new DataSource({
     PageContext,
     EvaluationContext,
     EvaluationArtifact,
+    EvaluationUpload,
     EvaluationsQuarterClosure,
   ],
   migrations: [isProduction ? __dirname + '/migrations/*.js' : 'src/migrations/*.ts'],
