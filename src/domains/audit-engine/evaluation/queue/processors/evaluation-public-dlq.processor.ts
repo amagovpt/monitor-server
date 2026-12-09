@@ -33,11 +33,6 @@ export class EvaluationPublicDlqProcessor extends WorkerHost {
       failedReason: job.data.failedReason ?? 'Unknown failure',
     };
 
-    await Promise.all([
-      userId
-        ? this.ssePublisherService.notifyUser(userId, 'evaluation:failed', event)
-        : Promise.resolve(),
-      this.ssePublisherService.broadcastToGroups('evaluation:failed', event, 'MONITOR'),
-    ]);
+    if (userId) await this.ssePublisherService.notifyUser(userId, 'evaluation:failed', event);
   }
 }
