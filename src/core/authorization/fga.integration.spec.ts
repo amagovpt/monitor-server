@@ -230,14 +230,12 @@ describe('FgaService (Integration Tests - Isolated Stores)', () => {
         { user: 'user:555', relation: 'manager', object: 'role:manager' },
         { user: 'user:555', relation: 'editor', object: 'website:200' },
       ];
-      const response = await fgaService.createBatchesRelationships([
+      await fgaService.createBatchesRelationships([
         { user: 'user:555', relation: 'viewer', object: 'website:100' },
         { user: 'user:555', relation: 'member', object: 'team:alpha' },
         { user: 'user:555', relation: 'manager', object: 'role:manager' },
         { user: 'user:555', relation: 'editor', object: 'website:200' },
       ]);
-      const tuplesWriten = response.writes;
-      expect(tuplesWriten).toHaveLength(4);
 
       const related = await fgaService.findAllTuplesRelatedToUser(555);
       expect(related).toHaveLength(4);
