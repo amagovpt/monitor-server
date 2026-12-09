@@ -1,38 +1,23 @@
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
-import {
-  Brackets,
-  IsNull,
-  Not,
-  QueryFailedError,
-  QueryRunner,
-  Repository,
-  SelectQueryBuilder,
-} from 'typeorm';
-import {
-  FilterMap,
-  QueryRequest,
-  PaginationResponse,
-  SortingMap,
-} from 'src/common/repositories/base.repository';
+import { Brackets, IsNull, Not, QueryRunner, Repository, SelectQueryBuilder } from 'typeorm';
+import { FilterMap, PaginationResponse, SortingMap } from 'src/common/repositories/base.repository';
 import { toCanonicalBaseUrl, Website } from '../website.entity';
-import {
-  WebsiteFilter,
-  WebsiteSort,
-  WebsitePagination,
-  WebsiteQueryRequest,
-  WebsiteWithAvgScore,
-} from '../types';
+import { WebsiteFilter, WebsiteSort, WebsitePagination, WebsiteQueryRequest } from '../types';
+import { WebsiteWithScoreDTO } from '../dto/response/website-with-score.dto';
+import { WebsiteDetailDTO } from '../dto/response/website-detail.dto';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ContextEnum, ContextMapByRole } from '../../context/context.enum';
+import { ContextEnum, ContextMap, ContextMapByRole } from '../../context/context.enum';
+import { Context } from '../../context/context.entity';
 import { RoleSlug } from 'src/core/authentication/interfaces/types';
 import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
 import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
+import { avgLastEvaluationScoreSql, websiteScoresSql } from '../website-score.sql';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { WEBSITE_CONTEXT_METADATA_CONFIG } from '../website.constants';
 
@@ -99,13 +84,11 @@ export class WebsiteRepository extends ContextAwareRepository<
     createdAt: (query, order) => this.addSort(query, 'createdAt', order),
     baseUrl: (query, order) => this.addSort(query, 'baseUrl', order),
     institutionId: (query, order) => this.addSort(query, 'institutionId', order),
-    score: (query, order) =>
-      query.addOrderBy(this.avgLastEvaluationScoreSql(), order, 'NULLS LAST'),
+    // The join with the scores is made by `findManyWithAvgScoreSecure`
+    score: (query, order) => query.addOrderBy('ws.score', order, 'NULLS LAST'),
   };
 
-  public async findMany(
-    queryArgs: QueryRequest<WebsiteFilter, WebsiteSort, WebsitePagination>,
-  ): Promise<PaginationResponse<Website>> {
+  public async findMany(): Promise<PaginationResponse<Website>> {
     throw new Error('Not Allowed');
   }
 
@@ -129,14 +112,22 @@ export class WebsiteRepository extends ContextAwareRepository<
 
   public async findManyWithAvgScoreSecure(
     queryArgs: WebsiteQueryRequest,
-  ): Promise<PaginationResponse<WebsiteWithAvgScore>> {
+  ): Promise<PaginationResponse<WebsiteWithScoreDTO>> {
     const { contexts, securityContext, filters, sortings, pagination } = queryArgs;
     const connection = this.orm.manager.connection;
 
     const query = connection.createQueryBuilder().from(Website, this.alias);
     this.applyPaginationConstraints(query, contexts, securityContext);
     this.applyDynamicFilters(query, filters);
+    // Sorting by score needs the score of every website: one query for all of them, joined,
+    // is much faster than one for each row. Without it, only the rows of the page are scored.
+    const sortedByScore = sortings?.score !== undefined;
+    if (sortedByScore) {
+      query.leftJoin(`(${websiteScoresSql})`, 'ws', `ws.website_id = ${this.alias}.id`);
+    }
     this.applyDynamicSorting(query, sortings);
+    // Each context sees only the pages and evaluations of its own context
+    query.setParameter('scoreContextId', securityContext.user.context.id);
 
     // Deterministic tie-breaker so pagination stays stable.
     if (!(`${this.alias}.id` in query.expressionMap.orderBys)) {
@@ -148,19 +139,12 @@ export class WebsiteRepository extends ContextAwareRepository<
     this.applyDynamicFilters(countQuery, filters);
     countQuery.select(`COUNT(DISTINCT ${this.alias}.id)`, 'total');
 
-    query.select([
-      `${this.alias}.id AS id`,
-      `${this.alias}.title AS title`,
-      `${this.alias}.base_url AS "baseUrl"`,
-      `${this.alias}.institution_id AS "institutionId"`,
-      `${this.alias}.created_at AS "createdAt"`,
-      `${this.avgLastEvaluationScoreSql()}::float AS "avgScore"`,
-    ]);
+    query.select(this.readColumns(sortedByScore ? 'ws.score' : this.avgLastEvaluationScoreSql()));
 
     const { page, limit } = this.applyPagination(query, pagination);
 
     const [rawData, countResult] = await Promise.all([
-      query.getRawMany<WebsiteWithAvgScore>(),
+      query.getRawMany<WebsiteWithScoreDTO>(),
       countQuery.getRawOne<{ total: string }>(),
     ]);
 
@@ -170,25 +154,83 @@ export class WebsiteRepository extends ContextAwareRepository<
   }
 
   /**
-   * Scalar subquery returning the average of the latest evaluation score of each
-   * active (not deleted, not archived) page of the website.
-   * Returns NULL when no page of the website has a scored evaluation.
+   * The website with its score, in the context of who asks, and its institution (null when it has
+   * none). Null when the website does not exist or was deleted.
    */
+  public async findOneWithAvgScore(
+    id: number,
+    scoreContextId: number,
+  ): Promise<WebsiteDetailDTO | null> {
+    const row = await this.orm.manager.connection
+      .createQueryBuilder()
+      .from(Website, this.alias)
+      .leftJoin(`${this.alias}.institution`, 'i')
+      .select(this.readColumns(this.avgLastEvaluationScoreSql()))
+      .addSelect([
+        'i.id AS "iId"',
+        'i.short_name AS "iShortName"',
+        'i.long_name AS "iLongName"',
+        'i.created_at AS "iCreatedAt"',
+        'i.updated_at AS "iUpdatedAt"',
+        'i.created_by_id AS "iCreatedById"',
+        'i.updated_by_id AS "iUpdatedById"',
+      ])
+      .where(`${this.alias}.id = :id`, { id })
+      .andWhere(`${this.alias}.deleted_at IS NULL`)
+      .setParameter('scoreContextId', scoreContextId)
+      .getRawOne();
+    if (!row) return null;
+
+    const {
+      iId,
+      iShortName,
+      iLongName,
+      iCreatedAt,
+      iUpdatedAt,
+      iCreatedById,
+      iUpdatedById,
+      ...website
+    } = row;
+    // The detail gives the institution itself, not its id
+    delete website.institutionId;
+    return {
+      ...website,
+      institution:
+        iId == null
+          ? null
+          : {
+              id: iId,
+              shortName: iShortName,
+              longName: iLongName,
+              createdAt: iCreatedAt,
+              updatedAt: iUpdatedAt,
+              createdById: iCreatedById,
+              updatedById: iUpdatedById,
+            },
+    };
+  }
+
+  /** The columns of a website as the reads give it. `score` is the SQL of its average score */
+  private readColumns(score: string): string[] {
+    const w = this.alias;
+    return [
+      `${w}.id AS id`,
+      `${w}.title AS title`,
+      `${w}.base_url AS "baseUrl"`,
+      `${w}.institution_id AS "institutionId"`,
+      `${w}.is_in_observatory AS "isInObservatory"`,
+      `${w}.created_at AS "createdAt"`,
+      `${w}.updated_at AS "updatedAt"`,
+      `${w}.created_by_id AS "createdById"`,
+      `${w}.updated_by_id AS "updatedById"`,
+      `${w}.deleted_at AS "deletedAt"`,
+      `${w}.deleted_by_id AS "deletedById"`,
+      `${score}::float AS "avgScore"`,
+    ];
+  }
+
   protected avgLastEvaluationScoreSql(): string {
-    return `(
-      SELECT ROUND(AVG(le.score), 1)
-      FROM pages pg
-      INNER JOIN LATERAL (
-        SELECT ev.score
-        FROM evaluations ev
-        WHERE ev.page_id = pg.id
-        ORDER BY ev.created_at DESC
-        LIMIT 1
-      ) le ON TRUE
-      WHERE pg.website_id = ${this.alias}.id
-        AND pg.deleted_at IS NULL
-        AND pg.archived_at IS NULL
-    )`;
+    return avgLastEvaluationScoreSql(`${this.alias}.id`);
   }
 
   private applyPaginationConstraints(
@@ -238,49 +280,57 @@ export class WebsiteRepository extends ContextAwareRepository<
     return this.orm.findOneBy({ id, deletedAt: IsNull() });
   }
 
+  /** The contexts are referenced by id: the Context rows themselves are not this module's */
+  private contextRefs(contexts: ContextEnum[]): Context[] {
+    return contexts.map((code) => ({ id: ContextMap[code] }) as Context);
+  }
+
+  /** Replaces the contexts of the website with the given ones */
+  public async replaceContexts(website: Website, contexts: ContextEnum[]): Promise<Website> {
+    website.contexts = this.contextRefs(contexts);
+    return await this.orm.save(website);
+  }
+
   /**
-   * Creates the website, or restores the soft deleted one that holds the same base URL.
-   * Throws a conflict when an active website already uses it.
+   * Creates the website in the given contexts, or restores the soft deleted one that holds the
+   * same base URL. Throws a conflict when an active website already uses it.
    */
-  public async createWebsite(website: Website, securityContext: SecurityContext): Promise<Website> {
+  public async createWebsite(
+    website: Website,
+    securityContext: SecurityContext,
+    contexts: ContextEnum[],
+  ): Promise<Website> {
+    website.contexts = this.contextRefs(contexts);
     const baseUrl = toCanonicalBaseUrl(website.baseUrl);
 
-    try {
-      return await this.runInTransaction(async (queryRunner) => {
-        const { manager } = queryRunner;
-        const existing = await manager.findOne(Website, {
-          where: { baseUrl },
-          lock: { mode: 'pessimistic_write' },
-        });
-
-        if (existing && !existing.deletedAt) {
-          throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
-        }
-
-        const savedWebsite = existing
-          ? await this.restoreWebsite(queryRunner, existing, website, securityContext)
-          : await manager.save(Website, website);
-
-        await this.outboxService.putInOutbox(manager, {
-          aggregateType: FGA_RESOURCE.WEBSITE,
-          aggregateId: 1,
-          action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
-          eventType: AuthorizationEvent.AUTHORIZATION,
-          payload: {
-            resourceType: FGA_RESOURCE.WEBSITE,
-            resourceId: savedWebsite.id,
-            action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
-          },
-        });
-        return savedWebsite;
+    return await this.runInTransaction(async (queryRunner) => {
+      const { manager } = queryRunner;
+      const existing = await manager.findOne(Website, {
+        where: { baseUrl },
+        lock: { mode: 'pessimistic_write' },
       });
-    } catch (err) {
-      // Concurrent creation of the same base URL
-      if (err instanceof QueryFailedError && (err.driverError as any)?.code === '23505') {
+
+      if (existing && !existing.deletedAt) {
         throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
       }
-      throw err;
-    }
+
+      const savedWebsite = existing
+        ? await this.restoreWebsite(queryRunner, existing, website, securityContext)
+        : await manager.save(Website, website);
+
+      await this.outboxService.putInOutbox(manager, {
+        aggregateType: FGA_RESOURCE.WEBSITE,
+        aggregateId: 1,
+        action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
+        eventType: AuthorizationEvent.AUTHORIZATION,
+        payload: {
+          resourceType: FGA_RESOURCE.WEBSITE,
+          resourceId: savedWebsite.id,
+          action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
+        },
+      });
+      return savedWebsite;
+    });
   }
 
   private async restoreWebsite(
@@ -489,11 +539,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         [baseUrl, website.id, securityContext.user.id ?? null],
       );
 
-      const updatedWebsite = await queryRunner.query(`SELECT * FROM websites WHERE id = $1;`, [
-        website.id,
-      ]);
-
-      return updatedWebsite[0];
+      return queryRunner.manager.findOneByOrFail(Website, { id: website.id });
     });
   }
 }

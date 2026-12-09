@@ -11,8 +11,10 @@ import {
   createDirectory,
   createDirectoryTags,
   createEvaluation,
+  createEvaluationContext,
   createInstitution,
   createPage,
+  createPageContext,
   createTag,
   createTagWebsite,
   createTeam,
@@ -28,14 +30,44 @@ import { setupWebsiteHarness } from 'test/harnesses/website.test-harness';
 
 describe('Websites: reading (Postgres)', () => {
   const h = setupWebsiteHarness();
+  /** The list and the detail give a website with these fields, and no others */
+  const READ_FIELDS = [
+    'avgScore',
+    'baseUrl',
+    'createdAt',
+    'createdById',
+    'deletedAt',
+    'deletedById',
+    'id',
+    'institutionId',
+    'isInObservatory',
+    'title',
+    'updatedAt',
+    'updatedById',
+  ];
 
   const actor = async (role: RoleSlug, contextId: number) =>
     buildAuthenticatedUser(await createUser(h.dataSource), role, contextId);
   const newWebsite = async (data?: WebsiteData) => (await createWebsite(h.dataSource, data)).id;
-  /** With a score, the page also gets an evaluation. */
-  const newPage = async (websiteId: number, score?: string, data: Partial<Page> = {}) => {
+  /** An evaluation of the context, as a page of that context gets them. */
+  const evaluate = async (pageId: number, score: string, contextId = AMS, createdAt?: Date) => {
+    const { id } = await createEvaluation(h.dataSource, {
+      pageId,
+      score,
+      ...(createdAt && { createdAt }),
+    });
+    await createEvaluationContext(h.dataSource, { evaluationId: id, contextId });
+  };
+  /** The page belongs to the context; with a score, it also gets an evaluation of it. */
+  const newPage = async (
+    websiteId: number,
+    score?: string,
+    data: Partial<Page> = {},
+    contextId = AMS,
+  ) => {
     const { id } = await createPage(h.dataSource, { websiteId, ...data });
-    if (score) await createEvaluation(h.dataSource, { pageId: id, score });
+    await createPageContext(h.dataSource, { pageId: id, contextId });
+    if (score) await evaluate(id, score, contextId);
     return id;
   };
   const newTag = async () => (await createTag(h.dataSource)).id;
@@ -98,6 +130,24 @@ describe('Websites: reading (Postgres)', () => {
   });
 
   describe('score, sorting and pagination', () => {
+    it('gives each website with only the fields of the list', async () => {
+      const institution = await newInstitution();
+      await newWebsite({ contexts: [AMS], institutionId: institution });
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+
+      const { data } = await h.service.findMany({} as WebsiteQueryRequestDTO, [], { user: admin });
+
+      expect(data).toHaveLength(1);
+      expect(Object.keys(data[0]).sort()).toEqual(READ_FIELDS);
+      expect(data[0]).toMatchObject({
+        institutionId: institution,
+        isInObservatory: expect.any(Boolean),
+        deletedAt: null,
+        deletedById: null,
+        avgScore: null,
+      });
+    });
+
     it('returns the average of the latest score of each active page', async () => {
       const website = await newWebsite({ contexts: [AMS] });
       const evaluated = await newPage(website);
@@ -105,11 +155,7 @@ describe('Websites: reading (Postgres)', () => {
         ['1.0', '2025'],
         ['8.0', '2026'],
       ]) {
-        await createEvaluation(h.dataSource, {
-          pageId: evaluated,
-          score,
-          createdAt: new Date(`${year}-01-01`),
-        });
+        await evaluate(evaluated, score, AMS, new Date(`${year}-01-01`));
       }
       await newPage(website, '5.0');
       await newPage(website, '0.0', { archivedAt: new Date() });
@@ -118,6 +164,43 @@ describe('Websites: reading (Postgres)', () => {
       await newWebsite({ contexts: [AMS] });
 
       expect((await list()).data.map((w) => w.avgScore)).toEqual([6.5, null]);
+    });
+
+    it('counts only the evaluations of the context of who asks', async () => {
+      const website = await newWebsite({ contexts: [AMS, MONITOR] });
+      await createUserWebsite(h.dataSource, { websiteId: website, userId: monitor.id });
+      const page = await newPage(website, '2.0');
+      await createPageContext(h.dataSource, { pageId: page, contextId: MONITOR });
+      await evaluate(page, '8.0', MONITOR, new Date(Date.now() + 60_000)); // the latest of all
+
+      expect((await list({}, admin)).data[0].avgScore).toBe(2);
+      expect((await list({}, monitor)).data[0].avgScore).toBe(8);
+    });
+
+    it('counts only the pages of the context of who asks', async () => {
+      const website = await newWebsite({ contexts: [AMS] });
+      await newPage(website, '4.0');
+      const outside = (await createPage(h.dataSource, { websiteId: website })).id;
+      await evaluate(outside, '10.0'); // an AMS evaluation, on a page that is not an AMS page
+
+      expect((await list()).data[0].avgScore).toBe(4);
+    });
+
+    it('gives the same score whether or not the list is sorted by score', async () => {
+      const [a, b, c] = [
+        await newWebsite({ contexts: [AMS] }),
+        await newWebsite({ contexts: [AMS] }),
+        await newWebsite({ contexts: [AMS] }),
+      ];
+      await newPage(a, '3.0');
+      await newPage(a, '6.0');
+      await newPage(b, '9.0');
+      await newPage(c, '5.0', {}, MONITOR); // an evaluation of the Monitor does not count for AMS
+      const scores = async (query: object) =>
+        Object.fromEntries((await list(query)).data.map((w) => [w.id, w.avgScore]));
+
+      expect(await scores({})).toEqual({ [a]: 4.5, [b]: 9, [c]: null });
+      expect(await scores({ sorts: { score: 'DESC' } })).toEqual(await scores({}));
     });
 
     it('sorts by score, leaving websites without score last', async () => {
@@ -213,18 +296,82 @@ describe('Websites: reading (Postgres)', () => {
   });
 
   describe('findOne', () => {
-    it('returns the website with its institution', async () => {
+    it('gives the fields of the list, with the institution instead of its id', async () => {
       const institutionId = await newInstitution();
-      const website = await newWebsite({ institutionId });
+      const website = await newWebsite({ contexts: [AMS], institutionId });
+      await newPage(website, '8.0');
+      const admin = await actor(RoleSlug.ADMIN, AMS);
 
-      expect(await h.service.findOne(website, { user: admin })).toMatchObject({
-        id: website,
-        institution: { id: institutionId },
-      });
+      const detail = await h.service.findOne(website, { user: admin });
+      const { data } = await h.service.findMany(
+        { filters: { institutionId } } as WebsiteQueryRequestDTO,
+        [],
+        { user: admin },
+      );
+
+      const { institution, ...fields } = detail;
+      expect(Object.keys(fields).sort()).toEqual(
+        READ_FIELDS.filter((field) => field !== 'institutionId'),
+      );
+      expect(detail).toMatchObject({ id: website, avgScore: 8 });
+      expect(detail).not.toHaveProperty('institutionId');
+      expect(institution?.id).toBe(institutionId);
+      // the same as the list, with the institution instead of its id
+      const { institutionId: listed, ...listedFields } = data[0];
+      expect(listed).toBe(institutionId);
+      expect(fields).toEqual(listedFields);
+    });
+
+    it('gives the institution with its own fields, or null when the website has none', async () => {
+      const institutionId = await newInstitution();
+      const withInstitution = await newWebsite({ contexts: [AMS], institutionId });
+      const without = await newWebsite({ contexts: [AMS] });
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+
+      const detail = await h.service.findOne(withInstitution, { user: admin });
+      expect(Object.keys(detail.institution!).sort()).toEqual([
+        'createdAt',
+        'createdById',
+        'id',
+        'longName',
+        'shortName',
+        'updatedAt',
+        'updatedById',
+      ]);
+      expect(detail.institution).toMatchObject({ id: institutionId });
+      expect((await h.service.findOne(without, { user: admin })).institution).toBeNull();
+    });
+
+    it('gives a null score for a website without evaluations', async () => {
+      const website = await newWebsite({ contexts: [AMS] });
+      await newPage(website);
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+
+      expect((await h.service.findOne(website, { user: admin })).avgScore).toBeNull();
+    });
+
+    it('gives the score of the context of who asks', async () => {
+      const website = await newWebsite({ contexts: [AMS, MONITOR] });
+      await newPage(website, '8.0', {}, AMS);
+      await newPage(website, '4.0', {}, MONITOR);
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+      const monitor = await actor(RoleSlug.MONITOR, MONITOR);
+
+      expect((await h.service.findOne(website, { user: admin })).avgScore).toBe(8);
+      expect((await h.service.findOne(website, { user: monitor })).avgScore).toBe(4);
     });
 
     it('throws NotFound for a website that does not exist', async () => {
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+
       await expect(h.service.findOne(999999, { user: admin })).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws NotFound for a deleted website', async () => {
+      const website = await newWebsite({ contexts: [AMS], deletedAt: new Date() });
+      const admin = await actor(RoleSlug.ADMIN, AMS);
+
+      await expect(h.service.findOne(website, { user: admin })).rejects.toThrow(NotFoundException);
     });
   });
 });

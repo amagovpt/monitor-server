@@ -21,9 +21,13 @@ import { DeleteBulkWebsiteDto } from './dto/delete-bulk-website.dto';
 import { UpdateWebsiteContextDto } from './dto/update.website-context.dto';
 import { ContextFilterGuard } from 'src/core/authorization/guards/context.guard';
 import { AMS_ROLE_EDITOR, AMS_ROLE_MANAGER } from 'src/core/authorization/policies/role.policies';
-import { WebsiteDetailDTO } from './dto/website-detail.dto';
+import { WebsiteWithScoreDTO } from './dto/response/website-with-score.dto';
+import { WebsiteDetailDTO } from './dto/response/website-detail.dto';
+import { WebsiteDTO } from './dto/response/website.dto';
+import { PaginationResponse } from 'src/common/repositories/base.repository';
 import { UpdateUrlWebsiteDto } from './dto/update-url-website.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { WEBSITE_VIEWER } from 'src/core/authorization/policies/website.policies';
 
 @WebsiteDocs.controller()
 @Controller('websites')
@@ -36,7 +40,10 @@ export class WebsiteController {
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
   })
-  async findAll(@Query() queryDto: WebsiteQueryRequestDTO, @CurrentUser() user: AuthenticatedUser) {
+  async findAll(
+    @Query() queryDto: WebsiteQueryRequestDTO,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PaginationResponse<WebsiteWithScoreDTO>> {
     return this.websiteService.findMany(queryDto, queryDto.contexts, { user });
   }
 
@@ -44,11 +51,7 @@ export class WebsiteController {
   @Get(':websiteId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
   async findOne(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -63,7 +66,10 @@ export class WebsiteController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_MANAGER,
   })
-  async create(@Body() dto: CreateWebsiteDto, @CurrentUser() user: AuthenticatedUser) {
+  async create(
+    @Body() dto: CreateWebsiteDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<WebsiteDTO> {
     return this.websiteService.createWebsite(dto, { user });
   }
 
@@ -77,7 +83,7 @@ export class WebsiteController {
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Body() dto: UpdateWebsiteDto,
     @CurrentUser() user: AuthenticatedUser,
-  ) {
+  ): Promise<WebsiteDTO> {
     return this.websiteService.update(websiteId, dto, { user });
   }
 
@@ -91,7 +97,7 @@ export class WebsiteController {
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Body() updateUrlWebsiteDto: UpdateUrlWebsiteDto,
     @CurrentUser() user: AuthenticatedUser,
-  ) {
+  ): Promise<WebsiteDTO> {
     return this.websiteService.changeWebsiteUrl(websiteId, updateUrlWebsiteDto.baseUrl, { user });
   }
 
@@ -104,7 +110,7 @@ export class WebsiteController {
   async delete(
     @Body() deleteBulkDto: DeleteBulkWebsiteDto,
     @CurrentUser() user: AuthenticatedUser,
-  ) {
+  ): Promise<void> {
     return this.websiteService.delete(deleteBulkDto.websiteIds, { user });
   }
 
@@ -116,13 +122,8 @@ export class WebsiteController {
   })
   async changeWebsiteContexts(
     @Param('websiteId', ParseIntPipe) websiteId: number,
-    @Body('contexts') updateWebsiteContextDto: UpdateWebsiteContextDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.websiteService.changeWebsiteContexts(
-      websiteId,
-      updateWebsiteContextDto.contexts,
-      user.id,
-    );
+    @Body() updateWebsiteContextDto: UpdateWebsiteContextDto,
+  ): Promise<WebsiteDTO> {
+    return this.websiteService.changeWebsiteContexts(websiteId, updateWebsiteContextDto.contexts);
   }
 }

@@ -7,6 +7,7 @@ import { ContextEnum } from '../context/context.enum';
 import { Page } from '../page/page.entity';
 import { CreateWebsiteDto } from './dto/create-website.dto';
 import { UpdateWebsiteDto } from './dto/update-website.dto';
+import { WebsiteDTO } from './dto/response/website.dto';
 import { WebsiteQueryRequestDTO } from './dto/request/query/website-query-request.dto';
 import { Website } from './website.entity';
 import {
@@ -51,7 +52,7 @@ describe('Websites: writing (Postgres)', () => {
   const changeUrl = (id: number, url: string) =>
     h.service.changeWebsiteUrl(id, url, { user: admin });
   const changeContexts = (id: number, contexts: ContextEnum[]) =>
-    h.service.changeWebsiteContexts(id, contexts, admin.id);
+    h.service.changeWebsiteContexts(id, contexts);
   const remove = (ids: number[]) => h.service.delete(ids, { user: admin });
   const listedIds = async () =>
     (await h.service.findMany({} as WebsiteQueryRequestDTO, [], { user: admin })).data.map(
@@ -83,6 +84,17 @@ describe('Websites: writing (Postgres)', () => {
         await expect(create({ ...valid, baseUrl })).rejects.toThrow(ConflictException);
       },
     );
+
+    it('creates only one website when the same new baseUrl is created at the same time', async () => {
+      const results = await Promise.allSettled([
+        create({ title: 'First', baseUrl: valid.baseUrl }),
+        create({ title: 'Second', baseUrl: valid.baseUrl }),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      expect(await h.dataSource.getRepository(Website).countBy({ baseUrl: valid.baseUrl })).toBe(1);
+    });
 
     it('restores a deleted website that has the same baseUrl', async () => {
       const institutionId = await newInstitution();
@@ -183,6 +195,61 @@ describe('Websites: writing (Postgres)', () => {
 
       expect(await contextsOf(website)).toEqual([MONITOR, OBSERVATORY]);
       expect(await contextsOf(other)).toEqual([AMS]);
+    });
+  });
+
+  describe('what the writes give back', () => {
+    const WRITE_FIELDS = [
+      'baseUrl',
+      'createdAt',
+      'createdById',
+      'deletedAt',
+      'deletedById',
+      'id',
+      'institutionId',
+      'isInObservatory',
+      'title',
+      'updatedAt',
+      'updatedById',
+    ];
+
+    it.each([
+      ['create', () => create({ title: 'Given', baseUrl: 'https://given.test' })],
+      ['update', async () => update(await newWebsite({ contexts: [AMS] }), { title: 'Renamed' })],
+      [
+        'changeWebsiteUrl',
+        async () => changeUrl(await newWebsite({ contexts: [AMS] }), 'https://moved.test'),
+      ],
+      [
+        'changeWebsiteContexts',
+        async () =>
+          changeContexts(await newWebsite({ contexts: [AMS] }), [
+            ContextEnum.AMS,
+            ContextEnum.MONITOR,
+          ]),
+      ],
+    ])('%s gives the website with its fields and no others', async (_name, write) => {
+      const website = await write();
+
+      expect(website).toBeInstanceOf(WebsiteDTO);
+      expect(Object.keys(website).sort()).toEqual(WRITE_FIELDS);
+      expect(website).toMatchObject({ deletedAt: null, deletedById: null });
+    });
+
+    it('gives the values that were written', async () => {
+      const institutionId = await newInstitution();
+      const id = await newWebsite({ contexts: [AMS] });
+
+      expect(await update(id, { title: 'Renamed', institutionId })).toMatchObject({
+        id,
+        title: 'Renamed',
+        institutionId,
+        updatedById: admin.id,
+      });
+      expect(await changeUrl(id, 'https://Moved.test/')).toMatchObject({
+        id,
+        baseUrl: 'https://moved.test',
+      });
     });
   });
 

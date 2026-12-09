@@ -102,7 +102,7 @@ describe('WebsiteController', () => {
     [
       'post',
       '/websites/7/contexts',
-      { contexts: { contexts: ['AMS'] } },
+      { contexts: ['AMS'] },
       201,
       'changeWebsiteContexts',
       'can_manage_users',
@@ -134,7 +134,7 @@ describe('WebsiteController', () => {
     ['patch', '/websites/7', { title: 'x' }],
     ['patch', '/websites/7/url', { baseUrl: site.baseUrl }],
     ['delete', '/websites', { websiteIds: [7] }],
-    ['post', '/websites/7/contexts', { contexts: { contexts: ['AMS'] } }],
+    ['post', '/websites/7/contexts', { contexts: ['AMS'] }],
   ] as const)('forbids a monitor to %s %s, whatever OpenFGA says', async (method, url, body) => {
     await call(method, url, body, RoleSlug.MONITOR).expect(403);
   });
@@ -179,7 +179,11 @@ describe('WebsiteController', () => {
     ['delete', '/websites', { websiteIds: [0] }],
     ['delete', '/websites', { websiteIds: ['abc'] }],
     ['delete', '/websites', { websiteIds: 1 }],
-    ['post', '/websites/7/contexts', { contexts: { contexts: ['NOPE'] } }],
+    ['post', '/websites/7/contexts', { contexts: ['NOPE'] }],
+    // an empty list would leave the website with no context at all
+    ['post', '/websites/7/contexts', { contexts: [] }],
+    ['post', '/websites/7/contexts', { contexts: 'AMS' }],
+    ['post', '/websites/7/contexts', {}],
   ] as const)('answers 400 to %s %s %j', async (method, url, body) => {
     await call(method, url, body).expect(400);
   });

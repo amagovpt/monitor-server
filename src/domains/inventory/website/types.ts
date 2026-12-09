@@ -1,7 +1,6 @@
 import { BaseFilter, BaseSort, BasePagination, SortCriteria } from 'src/common/interfaces/types';
 import { ContextEnum } from '../context/context.enum';
 import { SecurityContext } from 'src/core/authentication/interfaces/types';
-import { Website } from './website.entity';
 
 export interface WebsiteFilter extends BaseFilter {
   searchTerm?: string;
@@ -29,8 +28,3 @@ export type WebsiteQueryRequest = {
   contexts: ContextEnum[];
   securityContext: SecurityContext;
 };
-
-export type WebsiteWithAvgScore = Pick<
-  Website,
-  'id' | 'title' | 'baseUrl' | 'institutionId' | 'createdAt'
-> & { avgScore: number | null };
