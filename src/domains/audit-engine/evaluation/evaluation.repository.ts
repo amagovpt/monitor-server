@@ -23,6 +23,11 @@ export interface EvaluationFilter extends BaseFilter {
   ids: number[] | string[];
   score: string;
   pageId: number;
+  pageTitle: string;
+  A: number;
+  AA: number;
+  AAA: number;
+  tagCount: number;
 }
 
 export interface EvaluationSorting extends BaseSort {
@@ -31,6 +36,11 @@ export interface EvaluationSorting extends BaseSort {
   createdAt: SortCriteria;
   updatedAt: SortCriteria;
   score: SortCriteria;
+  pageTitle: SortCriteria;
+  A: SortCriteria;
+  AA: SortCriteria;
+  AAA: SortCriteria;
+  tagCount: SortCriteria;
 }
 
 type EvaluationQueryRequest = {
@@ -69,15 +79,39 @@ export class EvaluationRepository extends ContextAwareRepository<
       query.andWhere({ id: In(ids.map((id) => (typeof id === 'string' ? parseInt(id, 10) : id))) }),
     score: (query, score) => query.andWhere({ score }),
     pageId: (query, pageId) => query.andWhere({ pageId }),
+    // Contains, ignoring case; % and _ are searched as themselves
+    pageTitle: (query, title) =>
+      query.andWhere(`${this.alias}.pageTitle ILIKE :title`, {
+        title: `%${title.replace(/[\\%_]/g, '\\$&')}%`,
+      }),
+    A: (query, A) => query.andWhere({ A }),
+    AA: (query, AA) => query.andWhere({ AA }),
+    AAA: (query, AAA) => query.andWhere({ AAA }),
+    tagCount: (query, tagCount) => query.andWhere({ tagCount }),
   };
 
   protected readonly sortMap: SortingMap<EvaluationSorting, Evaluation> = {
-    id: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.id`, order),
-    pageId: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.pageId`, order),
-    score: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.score`, order),
-    createdAt: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.createdAt`, order),
-    updatedAt: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.updatedAt`, order),
+    id: (query, order) => this.orderBy(query, 'id', order),
+    pageId: (query, order) => this.orderBy(query, 'pageId', order),
+    score: (query, order) => this.orderBy(query, 'score', order),
+    createdAt: (query, order) => this.orderBy(query, 'createdAt', order),
+    updatedAt: (query, order) => this.orderBy(query, 'updatedAt', order),
+    pageTitle: (query, order) => this.orderBy(query, 'pageTitle', order),
+    A: (query, order) => this.orderBy(query, 'A', order),
+    AA: (query, order) => this.orderBy(query, 'AA', order),
+    AAA: (query, order) => this.orderBy(query, 'AAA', order),
+    tagCount: (query, order) => this.orderBy(query, 'tagCount', order),
   };
+
+  /** Rows without a value come last, whatever the direction. */
+  private orderBy(
+    query: SelectQueryBuilder<Evaluation>,
+    property: keyof EvaluationSorting & string,
+    order: SortCriteria,
+  ): void {
+    const direction = order.toUpperCase() as 'ASC' | 'DESC';
+    query.addOrderBy(`${this.alias}.${property}`, direction, 'NULLS LAST');
+  }
 
   public async getManyEvaluations(
     websiteId: number,
@@ -95,6 +129,13 @@ export class EvaluationRepository extends ContextAwareRepository<
     this.applyContextRules(query, queryArgs.contexts, queryArgs.securityContext);
     this.applyDynamicFilters(query, queryArgs.filters);
     this.applyDynamicSorting(query, queryArgs.sortings);
+    // Newest first by default; the id breaks ties so that pages never overlap
+    if (Object.keys(query.expressionMap.orderBys).length === 0) {
+      this.orderBy(query, 'createdAt', 'DESC');
+    }
+    if (!query.expressionMap.orderBys[`${this.alias}.id`]) {
+      this.orderBy(query, 'id', 'DESC');
+    }
     this.applyPagination(query, queryArgs.pagination);
     const [data, count] = await query.getManyAndCount();
     return { data, count };

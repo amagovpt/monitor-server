@@ -124,8 +124,7 @@ describe('Evaluations: reading, upload and removal (Postgres)', () => {
       expect(page.data.map((e) => e.id)).toEqual([high]);
     });
 
-    // BUG: these filters are accepted by the API and silently ignored
-    it.failing.each([
+    it.each([
       ['pageTitle', 'Home'],
       ['A', 7],
       ['AA', 7],
@@ -138,8 +137,7 @@ describe('Evaluations: reading, upload and removal (Postgres)', () => {
       expect(await ids({ filters: { [field]: value } })).toEqual([id]);
     });
 
-    // BUG: these sorts are accepted by the API and silently ignored
-    it.failing.each(['pageTitle', 'A', 'tagCount'])('sorts by %s', async (field) => {
+    it.each(['pageTitle', 'A', 'tagCount'])('sorts by %s', async (field) => {
       const [first, second] = field === 'pageTitle' ? ['a', 'b'] : [1, 2];
       const b = await newEvaluation({ [field]: second });
       const a = await newEvaluation({ [field]: first });
