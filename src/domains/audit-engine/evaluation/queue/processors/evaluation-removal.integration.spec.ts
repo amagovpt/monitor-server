@@ -4,12 +4,12 @@ import { Outbox } from 'src/core/outbox/outbox.entity';
 import { OutboxService } from 'src/core/outbox/outbox.service';
 import { setupPostgres } from 'test/db/postgres-harness';
 import { createEvaluation, createEvaluationArtifact } from 'test/factories';
-import { Evaluation } from './entities/evaluation.entity';
-import { EvaluationArtifact } from './entities/evaluation-artifacts.entity';
-import { EvaluationRepository } from './evaluation.repository';
-import { EvaluationDeleteWorker } from './queue/processors/evaluation-delete.queue';
-import { EvaluationRegistry } from './registry/evaluation.registry';
-import { EvaluationS3StorageStrategy } from './strategies/storage/evaluation-s3-aws-storage.strategy';
+import { Evaluation } from '../../entities/evaluation.entity';
+import { EvaluationArtifact } from '../../entities/evaluation-artifacts.entity';
+import { EvaluationRepository } from '../../evaluation.repository';
+import { EvaluationDeleteWorker } from './evaluation-delete.queue';
+import { EvaluationRegistry } from '../../registry/evaluation.registry';
+import { EvaluationS3StorageStrategy } from '../../strategies/storage/evaluation-s3-aws-storage.strategy';
 
 /**
  * Repository -> outbox -> worker -> registry -> storage.

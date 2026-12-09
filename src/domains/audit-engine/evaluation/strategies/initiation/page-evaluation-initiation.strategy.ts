@@ -10,13 +10,14 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { DataSource } from 'typeorm';
 import { Queue } from 'bullmq';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
 import { RoleSlug, SecurityContext } from '@core/authentication/interfaces/types';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EvaluationJobData } from '../../types';
 import { PageStatus } from 'src/domains/inventory/page/page-contexts.entity';
+import { notBeingEvaluated, notStartedSince, withoutLiveJob } from '../../queue/running-pages';
 
 const FGA_BATCH_LIMIT = 50;
 const DB_CHUNK_SIZE = 500;

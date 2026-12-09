@@ -1,5 +1,5 @@
 import { Expose, Transform, Type } from 'class-transformer';
-import { PublishStatus } from '../entities/evaluation.entity';
+import { PublishStatus } from '../../entities/evaluation.entity';
 
 export class EvaluationDTO {
   @Expose()

@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, ForbiddenException } from '@nestjs/common';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
 import { SecurityContext } from '@core/authentication/interfaces/types';
 import { DataSource } from 'typeorm';
 import { BadRequestException } from '@nestjs/common';

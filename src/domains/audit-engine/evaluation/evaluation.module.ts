@@ -15,7 +15,7 @@ import { Website } from 'src/domains/inventory/website/website.entity';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { EVALUATION_CONTEXT_METADATA_CONFIG } from './evaluation.constants';
 import { EvaluationStorage } from './contracts/evaluation-storage.contract';
-import { EvaluationInitiatorRegistry } from './registries/evaluation-initiator.registry';
+import { EvaluationInitiatorRegistry } from './strategies/initiation/evaluation-initiator.registry';
 import {
   GlobalEvaluationInitiationStrategy,
   TagEvaluationInitiationStrategy,

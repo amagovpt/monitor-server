@@ -3,8 +3,8 @@ import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { DataSource, Repository } from 'typeorm';
 
 import { User } from 'src/domains/identity/user/user.entity';
-import { Evaluation, PublishStatus } from './entities/evaluation.entity';
-import { createSchemaSeeder } from './evaluation.seeder';
+import { Evaluation, PublishStatus } from './evaluation.entity';
+import { createSchemaSeeder } from '../../../../../test/factories/schema-seeder';
 
 describe('Evaluation entity mapping (Testcontainers + Postgres)', () => {
   let container: StartedTestContainer;

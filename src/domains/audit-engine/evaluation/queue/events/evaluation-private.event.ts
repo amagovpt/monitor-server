@@ -8,7 +8,7 @@ import {
   EvaluationProgress,
   EvaluationCompleted,
 } from './types';
-import { EvaluationDTO } from '../../dto/evaluation.dto';
+import { EvaluationDTO } from '../../dto/response/evaluation.dto';
 @QueueEventsListener(QUEUE_NAMES.EVAL_PRIVATE)
 export class EvaluationPrivateEventsListener extends QueueEventsHost {
   public constructor(

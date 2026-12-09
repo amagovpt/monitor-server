@@ -1,6 +1,6 @@
 import { DataSource, EntityTarget, ObjectLiteral } from 'typeorm';
 
-import { createSchemaSeeder } from 'src/domains/audit-engine/evaluation/evaluation.seeder';
+import { createSchemaSeeder } from 'test/factories/schema-seeder';
 
 /** The only place where factories write to the database. */
 

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { EvaluationTriggerType } from '../dto/evaluation-trigger.dto';
-import { EvaluationInitiator } from '../contracts/evaluation-initiator.contract';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
+import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
 
 @Injectable()
 export class EvaluationInitiatorRegistry {

@@ -15,15 +15,15 @@ import {
   createQuarterClosure,
   MONITOR,
 } from 'test/factories';
-import { QuarterClosureService } from './closure/quarter-closure.service';
-import { Evaluation } from './entities/evaluation.entity';
+import { QuarterClosureService } from './quarter-closure.service';
+import { Evaluation } from '../entities/evaluation.entity';
 import {
   EvaluationsQuarterClosure,
   EvaluationsQuarterStatus,
-} from './entities/evaluations-quarter.entity';
-import { EvaluationRepository } from './evaluation.repository';
-import { EvaluationRegistry } from './registry/evaluation.registry';
-import { ACTION_REGISTRY } from './registry/registry.keys';
+} from '../entities/evaluations-quarter.entity';
+import { EvaluationRepository } from '../evaluation.repository';
+import { EvaluationRegistry } from '../registry/evaluation.registry';
+import { ACTION_REGISTRY } from '../registry/registry.keys';
 
 /** Quarter closure on real Postgres and ClickHouse. S3 is mocked. */
 describe('Quarter closure (Postgres + ClickHouse)', () => {
