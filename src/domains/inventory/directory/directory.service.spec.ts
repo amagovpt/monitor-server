@@ -8,7 +8,7 @@ describe('DirectoryService', () => {
     createWithTags: jest.fn(),
     updateWithTags: jest.fn(),
     delete: jest.fn(),
-    findManyProjected: jest.fn(),
+    findManyWithAvgScore: jest.fn(),
     findById: jest.fn(),
   };
   const service = new DirectoryService(repo as unknown as DirectoryRepository);
@@ -75,10 +75,12 @@ describe('DirectoryService', () => {
 
       await service.findAll({ filters, pagination } as never, context);
 
-      expect(repo.findManyProjected).toHaveBeenCalledWith(
-        { filters, sortings: {}, pagination, securityContext: context },
-        ['id', 'name', 'isInObservatory', 'tagMatchingStrategy', 'createdAt', 'updatedAt'],
-      );
+      expect(repo.findManyWithAvgScore).toHaveBeenCalledWith({
+        filters,
+        sortings: {},
+        pagination,
+        securityContext: context,
+      });
     });
 
     it('passes the sorts of the query to the repository', async () => {
@@ -86,16 +88,15 @@ describe('DirectoryService', () => {
 
       await service.findAll({ sorts } as never, context);
 
-      expect(repo.findManyProjected).toHaveBeenCalledWith(
+      expect(repo.findManyWithAvgScore).toHaveBeenCalledWith(
         expect.objectContaining({ sortings: sorts }),
-        expect.anything(),
       );
     });
 
     it('is forbidden without an authenticated user', async () => {
       await expect(service.findAll({} as never, {} as never)).rejects.toThrow(ForbiddenException);
 
-      expect(repo.findManyProjected).not.toHaveBeenCalled();
+      expect(repo.findManyWithAvgScore).not.toHaveBeenCalled();
     });
   });
 });

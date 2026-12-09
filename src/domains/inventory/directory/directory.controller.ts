@@ -17,6 +17,7 @@ import { CreateDirectory } from './dto/create-diretory.dto';
 import { UpdateDirectory } from './dto/update-diretory.dto';
 import { DirectoryDocs } from './directory.swagger';
 import { DirectoryQueryRequestDTO } from './dto/request/query/directory-query-request.dto';
+import { DirectoryWithAvgScore } from './types';
 import { CurrentUser } from 'src/core/authorization/decorators/current-user.decorator';
 import { AuthenticatedUser, RoleSlug } from 'src/core/authentication/interfaces/types';
 import { DirectoryDTO } from './dto/directory.dto';
@@ -43,7 +44,7 @@ export class DirectoryController {
   async getAllDirectoriesPaginated(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: DirectoryQueryRequestDTO,
-  ): Promise<PaginationResponse<DirectoryDTO>> {
+  ): Promise<PaginationResponse<DirectoryWithAvgScore>> {
     const securityContext = { user: user };
     return await this.directoryService.findAll(query, securityContext);
   }

@@ -22,7 +22,11 @@ export const DirectoryDocs = {
 
   findAll: () =>
     applyDecorators(
-      ApiOperation({ summary: 'Get all directories with pagination and filters' }),
+      ApiOperation({
+        summary: 'Get all directories with pagination and filters',
+        description:
+          'Each directory has `avgScore`: the average of the scores of its websites, or null when none has one. Can be sorted with `sorts[score]`.',
+      }),
       ApiResponse({
         status: 200,
         description: 'Paginated list of directories successfully retrieved',

@@ -7,6 +7,7 @@ import { UpdateDirectory } from './dto/update-diretory.dto';
 import { DirectoryDTO } from './dto/directory.dto';
 import { plainToInstance } from 'class-transformer';
 import { DirectoryQueryRequestDTO } from './dto/request/query/directory-query-request.dto';
+import { DirectoryWithAvgScore } from './types';
 
 @Injectable()
 export class DirectoryService {
@@ -45,7 +46,7 @@ export class DirectoryService {
   async findAll(
     queryArgs: DirectoryQueryRequestDTO,
     securityContext: SecurityContext,
-  ): Promise<PaginationResponse<DirectoryDTO>> {
+  ): Promise<PaginationResponse<DirectoryWithAvgScore>> {
     if (!securityContext?.user?.id) {
       throw new ForbiddenException('User not authenticated');
     }
@@ -56,14 +57,7 @@ export class DirectoryService {
       securityContext,
     };
 
-    return this.repo.findManyProjected<DirectoryDTO>(query, [
-      'id',
-      'name',
-      'isInObservatory',
-      'tagMatchingStrategy',
-      'createdAt',
-      'updatedAt',
-    ]);
+    return this.repo.findManyWithAvgScore(query);
   }
 
   async getDirectory(directoryId: number): Promise<DirectoryDTO> {

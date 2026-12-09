@@ -17,7 +17,11 @@ export class DirectorySortDTO extends BaseSortDto<Directory> {
   @IsSortOrder()
   createdAt?: SortCriteria;
 
+  @IsOptional()
+  @IsSortOrder()
+  score?: SortCriteria;
+
   getAllowedFields(): string[] {
-    return ['id', 'name', 'createdAt'];
+    return ['id', 'name', 'createdAt', 'score'];
   }
 }
