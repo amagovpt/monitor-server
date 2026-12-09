@@ -55,14 +55,6 @@ export interface CrawlerCompleted {
   userId: number;
 }
 
-export interface CrawlerStalled {
-  event: 'crawler:stalled';
-  crawlerId: number;
-  websiteId: number;
-  baseUrl: string;
-  userId: number;
-}
-
 export interface CrawlerDrained {
   event: 'crawler:drained';
 }
@@ -72,5 +64,4 @@ export type CrawlerJobMessage =
   | CrawlerProgress
   | CrawlerFailed
   | CrawlerCompleted
-  | CrawlerStalled
   | CrawlerDrained;

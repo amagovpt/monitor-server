@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { CrawlerStatus, CrawlerWebsite } from './entities/crawler-website.entity';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import { FilterMap, SortingMap } from 'src/common/repositories/base.repository';
@@ -13,6 +13,8 @@ import { CrawlerPage } from '../crawler-page/crawler-page.entity';
 import xxhash from 'xxhash-wasm';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { CRAWLER_WEBSITE_CONTEXT_METADATA_CONFIG } from './crawler-website.constants';
+
+const OPEN_STATUSES = [CrawlerStatus.PENDING, CrawlerStatus.PROCESSING];
 
 export interface WebsiteCrawlerFilter extends BaseFilter {
   id: number;
@@ -154,6 +156,34 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
     return savedResults;
   }
 
+  /** Crawls of these websites, in the context of the user, that have not finished. */
+  public async findOpenCrawls(
+    websiteIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<CrawlerWebsite[]> {
+    return this.ormRepo
+      .createQueryBuilder(this.alias)
+      .innerJoin(
+        'crawler_websites_contexts',
+        'cwc',
+        `cwc.crawler_id = ${this.alias}.id AND cwc.context_id = :contextId`,
+        { contextId: securityContext.user.context.id },
+      )
+      .where(`${this.alias}.websiteId IN (:...websiteIds)`, { websiteIds })
+      .andWhere(`${this.alias}.status IN (:...open)`, { open: OPEN_STATUSES })
+      .getMany();
+  }
+
+  /** Gives up on crawls that have not finished. */
+  public async failOpenCrawls(crawlerIds: number[]): Promise<void> {
+    if (!crawlerIds.length) return;
+
+    await this.ormRepo.update(
+      { id: In(crawlerIds), status: In(OPEN_STATUSES) },
+      { status: CrawlerStatus.FAILED },
+    );
+  }
+
   async saveWebsiteCrawl(crawlerId: number, urls: string[]): Promise<CrawlerWebsite> {
     const { h64 } = await xxhash();
 
@@ -178,69 +208,34 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
     });
   }
 
-  async importCrawlers(crawlerIds: number[], securityContext: SecurityContext): Promise<void> {
-    if (!crawlerIds || crawlerIds.length === 0) {
-      return;
-    }
-
+  /** The pages found by the given crawls of the context of the user. */
+  public async findCrawledPages(
+    crawlerIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<{ websiteId: number; url: string }[]> {
     const contextId = getContextIdByRole(securityContext.user.role_slug);
     if (!contextId) {
       throw new BadRequestException('User role does not have an associated context');
     }
 
-    const crawlerPages = await this.ormRepo
-      .createQueryBuilder()
-      .from('crawler_websites', 'cw')
-      .select('cw.id', 'crawlerWebsiteId')
-      .addSelect('cw.website_id', 'websiteId')
-      .addSelect('cp.url', 'url')
-      .addSelect('cp.url_hash', 'urlHash')
-      .where('cw.id IN (:...crawlerIds)', { crawlerIds })
-      .innerJoin('crawler_pages', 'cp', 'cp.crawler_website_id = cw.id')
-      //  website may have been removed after the crawl
-      .innerJoin('websites', 'w', 'w.id = cw.website_id AND w.deleted_at IS NULL')
-      .innerJoin(
-        'crawler_websites_contexts',
-        'cwc',
-        'cwc.crawler_id = cw.id AND cwc.context_id = :contextId',
-        { contextId },
-      )
-      .getRawMany();
-
-    const pagesInserts = crawlerPages.map((page) => ({
-      websiteId: page.websiteId,
-      url: page.url,
-      urlHash: page.urlHash,
-    }));
-
-    await this.runInTransaction(async (queryRunner) => {
-      if (pagesInserts.length > 0) {
-        const result = await queryRunner.manager
-          .createQueryBuilder()
-          .insert()
-          .into('pages')
-          .values(pagesInserts)
-          .orIgnore()
-          .returning('id')
-          .returning('id')
-          .execute();
-
-        const pageContextInserts = result.raw.map((row) => ({
-          pageId: row.id,
-          contextId: securityContext.user.context.id,
-        }));
-
-        if (pageContextInserts.length > 0) {
-          await queryRunner.manager
-            .createQueryBuilder()
-            .insert()
-            .into('page_contexts')
-            .values(pageContextInserts)
-            .orIgnore()
-            .execute();
-        }
-      }
-    });
+    return (
+      this.ormRepo
+        .createQueryBuilder()
+        .from('crawler_websites', 'cw')
+        .select('cw.website_id', 'websiteId')
+        .addSelect('cp.url', 'url')
+        .where('cw.id IN (:...crawlerIds)', { crawlerIds })
+        .innerJoin('crawler_pages', 'cp', 'cp.crawler_website_id = cw.id')
+        //  website may have been removed after the crawl
+        .innerJoin('websites', 'w', 'w.id = cw.website_id AND w.deleted_at IS NULL')
+        .innerJoin(
+          'crawler_websites_contexts',
+          'cwc',
+          'cwc.crawler_id = cw.id AND cwc.context_id = :contextId',
+          { contextId },
+        )
+        .getRawMany()
+    );
   }
 
   /** Among the given crawls, those of the context of the user. */
