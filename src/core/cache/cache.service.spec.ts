@@ -118,11 +118,15 @@ describe('AppCacheService Integration (Testcontainers + ioredis)', () => {
       const ttlInitial = await redisClient.ttl('cache:expires_fast');
       expect(ttlInitial).toBeGreaterThan(0);
 
-      // Aguarda 1.2 segundos para garantir passagem pelo scheduler do Redis
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      // O Redis expira a chave pelo seu próprio relógio, que num contentor sob carga pode
+      // atrasar: espera até expirar, com um limite, em vez de uma duração fixa
+      const deadline = Date.now() + 5000;
+      while ((await cacheService.get('cache:expires_fast')) !== null && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
 
       // Deve devolver null
       expect(await cacheService.get('cache:expires_fast')).toBeNull();
-    });
+    }, 10_000);
   });
 });
