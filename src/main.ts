@@ -11,6 +11,7 @@ import { AppLoggerService } from './core/app-logger/app-logger.service';
 import { useContainer } from 'class-validator';
 import { GlobalExceptionFilter } from './core/filters/all-exceptions.filter';
 import { FieldConflictExceptionFilter } from './core/filters/conflict-execption.filter';
+import { DbConstraintExceptionFilter } from './core/filters/db-unique-contraint.filter';
 import { startProfiler } from './profiler';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -56,7 +57,12 @@ async function bootstrap() {
 
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api', app, document);
-  app.useGlobalFilters(new GlobalExceptionFilter(logger), new FieldConflictExceptionFilter());
+  // The last one has priority. APP_FILTER providers never run: these come before them.
+  app.useGlobalFilters(
+    new GlobalExceptionFilter(logger),
+    new DbConstraintExceptionFilter(),
+    new FieldConflictExceptionFilter(),
+  );
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

@@ -1,8 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from './authentication/auth.module';
 import { QueuesModule } from './queues/queues.module';
-import { GlobalExceptionFilter } from './filters/http-exception.filter';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ResponseTransformInterceptor } from './interceptors/response.interceptor';
 import { OutboxModule } from './outbox/outbox.module';
 import { AppCacheModule } from './cache/cache.module';
@@ -13,10 +12,6 @@ const modules = [QueuesModule, AuthModule, OutboxModule, AppCacheModule];
   imports: modules,
   exports: modules,
   providers: [
-    {
-      provide: APP_FILTER,
-      useClass: GlobalExceptionFilter,
-    },
     {
       provide: APP_INTERCEPTOR,
       useClass: ResponseTransformInterceptor,
