@@ -60,7 +60,7 @@ export class WebsiteEvaluationInitiationStrategy implements EvaluationInitiator,
         opts: {
           jobId: `ctx-${context.user.context.id}-website-${websiteId}`,
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: true,
         },
       };
     });

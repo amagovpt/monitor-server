@@ -1,5 +1,4 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { context, trace, propagation } from '@opentelemetry/api';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
@@ -7,6 +6,8 @@ import { DataSource } from 'typeorm';
 import { PageStatus } from '../../../../inventory/page/page-contexts.entity';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EvaluationJobData } from '../../types';
+import { notBeingEvaluated, notStartedSince, withoutLiveJob } from '../running-pages';
+import { isCancelled, withdraw } from '../../cancellation/cancellation';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DelayedError } from 'bullmq';
 export interface WebsiteExtractorJobData {
@@ -37,12 +38,11 @@ export class PublicPageExtractorProcessor extends WorkerHost {
   async process(job: Job<WebsiteExtractorJobData>): Promise<void> {
     const { contextId, websiteId } = job.data;
     this.logger.log(`A extrair páginas para Website ID: ${websiteId} (Context ID: ${contextId})`);
-    const carrier: Record<string, string> = {};
-    propagation.inject(context.active(), carrier);
     let lastPageId = job.data.lastPageId ?? 0;
     let totalDispatched = 0;
 
     while (true) {
+      if (await isCancelled(this.publicPageEval, job)) break;
       await this.throttleIfQueueBusy(job);
       const pages: Array<{
         page_id: number;
@@ -50,9 +50,11 @@ export class PublicPageExtractorProcessor extends WorkerHost {
         website_id: number;
         institution_id: number;
         directories_ids: number[];
+        page_status: PageStatus;
+        selected_at: Date;
       }> = await this.dataSource.query(
         `
-        SELECT pc.page_id, p.url,p.website_id, w.institution_id , w.directories_ids
+        SELECT pc.page_id, p.url,p.website_id, w.institution_id , w.directories_ids, pc.page_status, NOW() AS selected_at
         FROM page_contexts_monitor pc
         INNER JOIN pages p ON p.id = pc.page_id
 	    	INNER JOIN v_institution_websites w ON w.website_id = p.website_id
@@ -61,16 +63,16 @@ export class PublicPageExtractorProcessor extends WorkerHost {
           AND p.deleted_at IS NULL
           AND p.archived_at IS NULL
           AND pc.page_id > $3
-          AND pc.page_status NOT IN ($4::page_status_enum, $5::page_status_enum)
+          AND pc.page_status <> $4::page_status_enum
+          AND ${notBeingEvaluated('pc.')}
         ORDER BY pc.page_id ASC
-        LIMIT $6;
+        LIMIT $5;
         
         `,
         [
           contextId,
           websiteId,
           lastPageId,
-          PageStatus.RUNNING,
           PageStatus.QUEUED,
           PublicPageExtractorProcessor.CHUNK_SIZE,
         ],
@@ -81,8 +83,13 @@ export class PublicPageExtractorProcessor extends WorkerHost {
       }
 
       const pageIds = pages.map((p) => p.page_id);
+      const free = await withoutLiveJob(this.publicPageEval, contextId, pages);
+      if (free.length === 0) {
+        lastPageId = pageIds[pageIds.length - 1];
+        continue;
+      }
 
-      const bulkJobs = pages.map((pages) => ({
+      const bulkJobs = free.map((pages) => ({
         name: 'evaluate-page',
         data: {
           contextId,
@@ -102,7 +109,6 @@ export class PublicPageExtractorProcessor extends WorkerHost {
             type: 'exponential',
             delay: 2000,
           },
-          __otelContext: carrier,
         },
       }));
 
@@ -117,9 +123,11 @@ export class PublicPageExtractorProcessor extends WorkerHost {
           `
             UPDATE page_contexts_monitor
             SET page_status = $1
-            WHERE page_id = ANY($2::int[]);
+            WHERE page_id = ANY($2::int[])
+              -- A worker may have started, or even finished, meanwhile
+              AND ${notStartedSince('$3')};
             `,
-          [PageStatus.QUEUED, successfullyEnqueuedPageIds],
+          [PageStatus.QUEUED, successfullyEnqueuedPageIds, pages[0].selected_at],
         );
 
         totalDispatched += pageIds.length;
@@ -131,12 +139,30 @@ export class PublicPageExtractorProcessor extends WorkerHost {
         await job.updateProgress({ totalDispatched, lastPageId });
       }
 
+      // Cancelled while this chunk was being queued: it goes too
+      if (await isCancelled(this.publicPageEval, job)) {
+        await withdraw(
+          this.dataSource,
+          this.publicPageEval,
+          contextId,
+          successfullyEnqueuedPageIds,
+        );
+        break;
+      }
+
       this.logger.log(
         `Concluído dispatch do Website ${websiteId}: ${totalDispatched} páginas enviadas para fila.`,
       );
     }
     return;
   }
+  @OnWorkerEvent('failed')
+  onFailed(job: Job<WebsiteExtractorJobData> | undefined, error: Error): void {
+    this.logger.error(
+      `Page extraction of website ${job?.data.websiteId} failed (attempt ${job?.attemptsMade}): ${error.message}`,
+    );
+  }
+
   private async throttleIfQueueBusy(job: Job<WebsiteExtractorJobData>): Promise<void> {
     const pendingCount = await this.publicPageEval.getJobCountByTypes('waiting', 'delayed');
 

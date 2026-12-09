@@ -59,7 +59,7 @@ export class TagEvaluationInitiationStrategy implements EvaluationInitiator, OnM
       opts: {
         jobId: `ctx-${contextId}-website-${website.id}`,
         removeOnComplete: true,
-        removeOnFail: { age: 3600 },
+        removeOnFail: true,
         attempts: 3,
         backoff: {
           type: 'exponential',

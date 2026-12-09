@@ -15,19 +15,20 @@ import {
   createWebsite,
   MONITOR,
 } from 'test/factories';
-import { QuarterlyEvaluationService } from './cron/evaluation.cron';
+import { QuarterlyEvaluationService } from '../../cron/evaluation.cron';
 import {
   PrivatePageExtractorProcessor,
   QuarterlyPageExtractorProcessor,
-} from './queue/processors/page-private.processor';
-import { PublicPageExtractorProcessor } from './queue/processors/page-public.processor';
+} from '../../queue/processors/page-private.processor';
+import { PublicPageExtractorProcessor } from '../../queue/processors/page-public.processor';
 import {
   DirectoryEvaluationInitiationStrategy,
   GlobalEvaluationInitiationStrategy,
   InstitutionEvaluationInitiationStrategy,
   PageEvaluationInitiationStrategy,
   TagEvaluationInitiationStrategy,
-} from './strategies/initiation';
+  WebsiteEvaluationInitiationStrategy,
+} from '.';
 
 /** Database queries of the initiation strategies and dispatchers. Queues and OpenFGA are mocked. */
 describe('Evaluation dispatch (Postgres)', () => {
@@ -36,6 +37,9 @@ describe('Evaluation dispatch (Postgres)', () => {
     name: 'queue',
     addBulk: jest.fn(),
     getJobCountByTypes: jest.fn(),
+    getJob: jest.fn(),
+    // never cancelled
+    getBackend: () => ({ client: Promise.resolve({ get: async () => null }) }),
   };
   const publicQueue = { ...queue, addBulk: jest.fn() };
   const runs = { open: jest.fn(), started: jest.fn(), failed: jest.fn() };
@@ -53,6 +57,24 @@ describe('Evaluation dispatch (Postgres)', () => {
       `CREATE VIEW page_contexts_monitor AS SELECT * FROM page_contexts WHERE context_id = ${MONITOR}`,
     );
   });
+
+  const running = (page: number, minutesAgo: number) =>
+    db.dataSource.query(
+      `UPDATE page_contexts SET page_status = 'RUNNING',
+         started_at = NOW() - make_interval(mins => $1::int) WHERE page_id = $2`,
+      [minutesAgo, page],
+    );
+
+  /** A worker that takes the page and finishes while the jobs are still being added. */
+  const finishedWhileQueueing = (mock: jest.Mock) =>
+    mock.mockImplementationOnce(async (jobs: { data: { pageId: number } }[]) => {
+      await db.dataSource.query(
+        `UPDATE page_contexts SET page_status = 'EVALUATED', started_at = clock_timestamp()
+         WHERE page_id = $1`,
+        [jobs[0].data.pageId],
+      );
+      return jobs;
+    });
 
   let institutionId: number;
   let tagId: number;
@@ -135,6 +157,34 @@ describe('Evaluation dispatch (Postgres)', () => {
         queue as never,
       ).initiate(securityContext(), directoryIds);
 
+    const byWebsite = () =>
+      new WebsiteEvaluationInitiationStrategy(
+        {} as never,
+        queue as never,
+        queue as never,
+        fga as never,
+      ).initiate(securityContext(), [active]);
+    const byFirstDirectory = async () => {
+      const { id } = await createDirectory(db.dataSource);
+      await createDirectoryTags(db.dataSource, id, [tagId]);
+      await byDirectory(id);
+    };
+
+    it.each([
+      ['website', byWebsite],
+      ['global', global],
+      ['tag', byTag],
+      ['institution', byInstitution],
+      ['directory', byFirstDirectory],
+    ])('removes a failed job of a %s request, not to block the next one', async (_, initiate) => {
+      fga.filterAuthorizedIds.mockResolvedValue([active]);
+
+      await initiate();
+
+      const [[jobs]] = queue.addBulk.mock.calls;
+      expect(jobs[0].opts.removeOnFail).toBe(true);
+    });
+
     describe.each([
       ['global', global],
       ['tag', byTag],
@@ -171,6 +221,8 @@ describe('Evaluation dispatch (Postgres)', () => {
             queue as never,
             runs as never,
           ),
+          {} as never,
+          {} as never,
         ).handleQuarterlyCron();
 
       it('records the run, and its failure when the websites cannot be queued', async () => {
@@ -304,8 +356,43 @@ describe('Evaluation dispatch (Postgres)', () => {
       await expect(initiate([page])).rejects.toThrow(ForbiddenException);
     });
 
-    // BUG: deleted and archived pages are queued
-    it.failing.each(['deleted_at', 'archived_at'])('skips a page with %s', async (column) => {
+    it('does not put back to QUEUED a page that a worker already finished', async () => {
+      const page = await newPage(active);
+      await running(page, 60);
+      await db.dataSource.query(`UPDATE page_contexts SET page_status = 'PENDING'`);
+      finishedWhileQueueing(queue.addBulk);
+
+      await initiate([page]);
+
+      expect(await statusOf(page)).toEqual(['EVALUATED']);
+    });
+
+    it('skips a page being evaluated and queues a stuck one', async () => {
+      const busy = await newPage(active);
+      const stuck = await newPage(active);
+      await running(busy, 1);
+      await running(stuck, 6);
+
+      await initiate([busy, stuck]);
+
+      expect(queued('pageId')).toEqual([stuck]);
+      expect(await statusOf(busy)).toEqual(['RUNNING']);
+      expect(await statusOf(stuck)).toEqual(['QUEUED']);
+    });
+
+    it('leaves a slow page alone while its job exists', async () => {
+      const page = await newPage(active);
+      await running(page, 6);
+      queue.getJob.mockResolvedValue({ id: 'job' });
+
+      await initiate([page]);
+
+      expect(queue.getJob).toHaveBeenCalledWith(`ctx-${AMS}-page-${page}`);
+      expect(queued('pageId')).toEqual([]);
+      expect(await statusOf(page)).toEqual(['RUNNING']);
+    });
+
+    it.each(['deleted_at', 'archived_at'])('skips a page with %s', async (column) => {
       const page = await newPage(active);
       await db.dataSource.query(`UPDATE pages SET ${column} = CURRENT_TIMESTAMP`);
 
@@ -313,6 +400,22 @@ describe('Evaluation dispatch (Postgres)', () => {
 
       expect(queued('pageId')).toEqual([]);
     });
+
+    it.each(['deleted_at', 'archived_at'])(
+      'queues only the other pages when one has %s',
+      async (column) => {
+        const page = await newPage(active);
+        const skipped = await newPage(active);
+        await db.dataSource.query(`UPDATE pages SET ${column} = CURRENT_TIMESTAMP WHERE id = $1`, [
+          skipped,
+        ]);
+
+        await initiate([page, skipped]);
+
+        expect(queued('pageId')).toEqual([page]);
+        expect(await statusOf(skipped)).toEqual(['PENDING']);
+      },
+    );
   });
 
   describe.each([
@@ -326,6 +429,30 @@ describe('Evaluation dispatch (Postgres)', () => {
         updateData: jest.fn(),
         updateProgress: jest.fn(),
       } as never);
+
+    it('does not put back to QUEUED a page that a worker already finished', async () => {
+      const page = await newPage(active, contextId);
+      await running(page, 60);
+      await db.dataSource.query(`UPDATE page_contexts SET page_status = 'PENDING'`);
+      finishedWhileQueueing(queue.addBulk);
+
+      await run(active);
+
+      expect(await statusOf(page)).toEqual(['EVALUATED']);
+    });
+
+    it('skips a page being evaluated and queues a stuck one', async () => {
+      const busy = await newPage(active, contextId);
+      const stuck = await newPage(active, contextId);
+      await running(busy, 1);
+      await running(stuck, 6);
+
+      await run(active);
+
+      expect(queued('pageId')).toEqual([stuck]);
+      expect(await statusOf(busy)).toEqual(['RUNNING']);
+      expect(await statusOf(stuck)).toEqual(['QUEUED']);
+    });
 
     it('queues the pages of the website and marks them as queued', async () => {
       const page = await newPage(active, contextId);

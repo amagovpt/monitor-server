@@ -65,7 +65,7 @@ export class DirectoryEvaluationInitiationStrategy implements EvaluationInitiato
       opts: {
         jobId: `ctx-${contextId}-website-${id}`,
         removeOnComplete: true,
-        removeOnFail: { age: 3600 },
+        removeOnFail: true,
         attempts: 3,
         backoff: {
           type: 'exponential',

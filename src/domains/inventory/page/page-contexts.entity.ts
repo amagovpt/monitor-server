@@ -35,6 +35,10 @@ export class PageContext {
   })
   pageStatus: PageStatus;
 
+  /** When a worker last started on it. A RUNNING page is stuck if this is too old. */
+  @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
+  startedAt: Date | null;
+
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamp' })
   updatedAt: Date;
 }
