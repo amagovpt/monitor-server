@@ -8,9 +8,9 @@ import {
 } from './types';
 import {
   GlobalMetricsResponse,
-  PlatformOverviewMetricsResponse,
 } from './types/admin-dashboard.types';
 import { ExportService } from './services/export.service';
+import { AppCountersDto } from './dto/app-counter.dto';
 import { ExportExecutionContext } from './queries/type';
 
 @Injectable()
@@ -20,7 +20,7 @@ export class AnalyticsService {
     private readonly exportService: ExportService,
   ) {}
 
-  async getAppCounters(): Promise<PlatformOverviewMetricsResponse> {
+  async getAppCounters(): Promise<AppCountersDto> {
     return await this.analyticRepository.getAppCounters();
   }
 

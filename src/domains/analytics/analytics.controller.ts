@@ -16,7 +16,10 @@ import { RoleSlug } from 'src/core/authentication/interfaces/types';
 import { AMS_ROLE_VIEWER } from 'src/core/authorization/policies/role.policies';
 import { ExportAnalyticsDto } from './dto/export-analytics.dto';
 import { Readable } from 'stream';
+import { AppCountersDto } from './dto/app-counter.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { GlobalMetricsResponse } from './types/admin-dashboard.types';
+import { WEBSITE_VIEWER } from 'src/core/authorization/policies/website.policies';
 
 @AnalyticsDocs.controller()
 @Controller('analytics')
@@ -29,7 +32,7 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getOverview() {
+  async getOverview(): Promise<AppCountersDto> {
     return this.analyticsService.getAppCounters();
   }
 
@@ -40,7 +43,7 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getTagMetrics(@Param('tagId', ParseIntPipe) tagId: number) {
+  async getTagMetrics(@Param('tagId', ParseIntPipe) tagId: number): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalTag(tagId);
   }
 
@@ -51,14 +54,12 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
     fga: [
       AMS_ROLE_VIEWER,
-      {
-        objectType: 'website',
-        action: 'can_view',
-        resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-      },
+      WEBSITE_VIEWER,
     ],
   })
-  async getWebsiteMetrics(@Param('websiteId', ParseIntPipe) websiteId: number) {
+  async getWebsiteMetrics(
+    @Param('websiteId', ParseIntPipe) websiteId: number,
+  ): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalWebsite(websiteId);
   }
 
@@ -69,7 +70,9 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getInstitutionMetrics(@Param('institutionId', ParseIntPipe) institutionId: number) {
+  async getInstitutionMetrics(
+    @Param('institutionId', ParseIntPipe) institutionId: number,
+  ): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalInstitution(institutionId);
   }
 
@@ -80,7 +83,9 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getDirectoryMetrics(@Param('directoryId', ParseIntPipe) directoryId: number) {
+  async getDirectoryMetrics(
+    @Param('directoryId', ParseIntPipe) directoryId: number,
+  ): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalDirectory(directoryId);
   }
 
@@ -91,7 +96,7 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getGlobalMetrics() {
+  async getGlobalMetrics(): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalMetrics();
   }
 
@@ -102,7 +107,9 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getGlobalWebsiteMetrics(@Param('websiteId', ParseIntPipe) websiteId: number) {
+  async getGlobalWebsiteMetrics(
+    @Param('websiteId', ParseIntPipe) websiteId: number,
+  ): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalWebsite(websiteId);
   }
 
@@ -113,7 +120,9 @@ export class AnalyticsController {
     roles: [RoleSlug.ADMIN],
     fga: AMS_ROLE_VIEWER,
   })
-  async getGlobalDirectoryMetrics(@Param('directoryId', ParseIntPipe) directoryId: number) {
+  async getGlobalDirectoryMetrics(
+    @Param('directoryId', ParseIntPipe) directoryId: number,
+  ): Promise<GlobalMetricsResponse> {
     return this.analyticsService.getGlobalDirectory(directoryId);
   }
   @AnalyticsDocs.exportAnalytics()
