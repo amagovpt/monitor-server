@@ -20,11 +20,11 @@ import { EvaluationDocs } from './evaluation.swagger';
 import { EvaluationQueryDTO } from './dto/request/evaluation-request.dto';
 import { Response } from 'express';
 import { ContextFilterGuard } from 'src/core/authorization/guards/context.guard';
-import { EvaluationTriggerDTO } from './dto/evaluation-trigger.dto';
-import { EvaluationDTO } from './dto/evaluation.dto';
-import { Evaluation } from './entities/evaluation.entity';
-import { DestructionChallengeGuard } from 'src/core/authorization/guards/destruction-challenge.guard';
+import { EvaluationTriggerDTO } from './dto/request/evaluation-trigger.dto';
+import { EvaluationDTO } from './dto/response/evaluation.dto';
+import { EvaluationListResponseDTO } from './dto/response/evaluation-list-response.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import { WEBSITE_MANAGER, WEBSITE_VIEWER } from 'src/core/authorization/policies/website.policies';
 
 @EvaluationDocs.controller()
 @Controller('evaluations/')
@@ -32,23 +32,19 @@ import { Protected } from 'src/core/authorization/decorators/protected.decorator
 export class EvaluationController {
   constructor(private readonly evaluationService: EvaluationService) {}
 
-  @EvaluationDocs.findAll()
+  @EvaluationDocs.findAllFromPage()
   @UseGuards(ContextFilterGuard)
   @Get('website/:websiteId/page/:pageId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
   async findAllFromPage(
     @CurrentUser() user: AuthenticatedUser,
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Param('pageId', ParseIntPipe) pageId: number,
     @Query() query: EvaluationQueryDTO,
-  ): Promise<{ data: Evaluation[]; count: number }> {
+  ): Promise<EvaluationListResponseDTO> {
     return await this.evaluationService.getEvaluations(websiteId, pageId, { user }, query);
   }
 
@@ -56,11 +52,7 @@ export class EvaluationController {
   @Get('website/:websiteId/page/:pageId/evaluation/:evaluationId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
   async findOne(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -77,17 +69,13 @@ export class EvaluationController {
     );
   }
 
-  @EvaluationDocs.findPageEvaluationDetails()
+  @EvaluationDocs.getEvaluationNodes()
   @Get('website/:websiteId/page/:pageId/evaluation/:evaluationId/nodes')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
-  async getPageEvaluationDetails(
+  async getEvaluationNodes(
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Param('pageId', ParseIntPipe) pageId: number,
     @Param('evaluationId', ParseIntPipe) evaluationId: number,
@@ -110,17 +98,13 @@ export class EvaluationController {
     return new StreamableFile(fileStream);
   }
 
-  @EvaluationDocs.findPageEvaluationDetails()
+  @EvaluationDocs.getEvaluationHtml()
   @Get('website/:websiteId/page/:pageId/evaluation/:evaluationId/html')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
-  async getPageEvaluationHtml(
+  async getEvaluationHtml(
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Param('pageId', ParseIntPipe) pageId: number,
     @Param('evaluationId', ParseIntPipe) evaluationId: number,
@@ -143,26 +127,6 @@ export class EvaluationController {
     return new StreamableFile(fileStream);
   }
 
-  @EvaluationDocs.uploadExternalEvaluation()
-  @Post('website/:websiteId/page/:pageId/evaluation')
-  @Protected({
-    roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'website',
-      action: 'can_edit',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
-  })
-  async uploadExternalEvaluation(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param('websiteId', ParseIntPipe) websiteId: number,
-    @Param('pageId', ParseIntPipe) pageId: number,
-    @Body() data: string,
-  ): Promise<void> {
-    const securityContext = { user: user };
-    await this.evaluationService.saveExternalEvaluation(websiteId, pageId, data, securityContext);
-  }
-
   @EvaluationDocs.evaluate()
   @Post('')
   @Protected({
@@ -180,15 +144,11 @@ export class EvaluationController {
     );
   }
 
-  @EvaluationDocs.delete()
+  @EvaluationDocs.deleteEvaluation()
   @Delete('website/:websiteId/page/:pageId/evaluation/:evaluationId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_manage',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_MANAGER,
   })
   async deleteEvaluation(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -200,22 +160,17 @@ export class EvaluationController {
     await this.evaluationService.deleteEvaluation(websiteId, pageId, evaluationId, securityContext);
   }
 
-  @EvaluationDocs.deleteFrozen()
-  @UseGuards(DestructionChallengeGuard)
-  @Delete('website/:websiteId/page/:pageId/evaluation/:evaluationId/frozen/:challengeKey')
+  @EvaluationDocs.deleteFrozenEvaluation()
+  @Delete('website/:websiteId/page/:pageId/evaluation/:evaluationId/frozen')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'website',
-      action: 'can_manage',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_MANAGER,
+    destructive: true,
   })
   async deleteFrozenEvaluation(
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Param('pageId', ParseIntPipe) pageId: number,
     @Param('evaluationId', ParseIntPipe) evaluationId: number,
-    @Param('challengeKey') challengeKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<void> {
     const securityContext = { user: user };

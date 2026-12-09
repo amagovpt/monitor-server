@@ -55,7 +55,7 @@ describe('EvaluationController: removal', () => {
   });
 
   it('removes a frozen evaluation through its own route', async () => {
-    await remove(`${url}/frozen/key`);
+    await remove(`${url}/frozen`);
 
     expect(service.deleteFrozenEvaluation).toHaveBeenCalledWith(1, 2, 3, expect.anything());
     expect(service.deleteEvaluation).not.toHaveBeenCalled();

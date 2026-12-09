@@ -5,27 +5,25 @@ import {
   ApiTags,
   ApiBody,
   ApiBearerAuth,
-  ApiExtraModels,
+  ApiHeader,
   ApiParam,
   ApiQuery,
-  getSchemaPath,
 } from '@nestjs/swagger';
 
-import { Evaluation } from './entities/evaluation.entity';
 import { EvaluationQueryDTO } from './dto/request/evaluation-request.dto';
-import { EvaluationTriggerDTO } from './dto/evaluation-trigger.dto';
-import { EvaluationDTO } from './dto/evaluation.dto';
+import { EvaluationTriggerDTO } from './dto/request/evaluation-trigger.dto';
+import { EvaluationDTO } from './dto/response/evaluation.dto';
+import { EvaluationListResponseDTO } from './dto/response/evaluation-list-response.dto';
 
 export const EvaluationDocs = {
   controller: () =>
     applyDecorators(
       ApiBearerAuth(),
       ApiTags('evaluations'),
-      ApiExtraModels(Evaluation),
       ApiResponse({ status: 403, description: 'Forbidden' }),
     ),
 
-  findAll: () =>
+  findAllFromPage: () =>
     applyDecorators(
       ApiOperation({ summary: 'Get all evaluations that you are authorized to view' }),
       ApiParam({ name: 'websiteId', type: Number, description: 'Website identifier' }),
@@ -34,18 +32,9 @@ export const EvaluationDocs = {
       ApiResponse({
         status: 200,
         description: 'Evaluations retrieved successfully',
-        schema: {
-          type: 'object',
-          properties: {
-            data: {
-              type: 'array',
-              items: { $ref: getSchemaPath(Evaluation) },
-            },
-            count: { type: 'number' },
-          },
-          required: ['data', 'count'],
-        },
+        type: EvaluationListResponseDTO,
       }),
+      ApiResponse({ status: 400, description: 'Invalid identifier or query' }),
     ),
 
   findOne: () =>
@@ -61,63 +50,62 @@ export const EvaluationDocs = {
         description: 'Evaluation retrieved successfully',
         type: EvaluationDTO,
       }),
+      ApiResponse({ status: 400, description: 'Invalid identifier' }),
       ApiResponse({ status: 404, description: 'Evaluation not found' }),
     ),
 
-  findPageEvaluationDetails: () =>
+  getEvaluationNodes: () =>
     applyDecorators(
       ApiOperation({
-        summary: 'Get evaluation details (JSON or HTML) for a specific page',
-        description:
-          'Streams the evaluation result as a gzipped JSON payload (/nodes) or a gzipped HTML document (/html).',
+        summary: 'Get the nodes of an evaluation',
+        description: 'Streams the evaluation result as a gzipped JSON payload.',
       }),
       ApiParam({ name: 'websiteId', type: Number, description: 'Website identifier' }),
       ApiParam({ name: 'pageId', type: Number, description: 'Page identifier' }),
       ApiParam({ name: 'evaluationId', type: Number, description: 'Evaluation identifier' }),
       ApiResponse({
         status: 200,
-        description: 'Evaluation details streamed successfully',
-        content: {
-          'application/json': { schema: { type: 'object' } },
-          'text/html': { schema: { type: 'string' } },
-        },
+        description: 'Evaluation nodes streamed successfully',
+        content: { 'application/json': { schema: { type: 'object' } } },
       }),
+      ApiResponse({ status: 400, description: 'Invalid identifier' }),
       ApiResponse({ status: 404, description: 'Evaluation not found' }),
     ),
 
-  uploadExternalEvaluation: () =>
+  getEvaluationHtml: () =>
     applyDecorators(
       ApiOperation({
-        summary:
-          'Upload external evaluation results from the AccessMonitor Extension on My Monitor',
+        summary: 'Get the HTML report of an evaluation',
+        description: 'Streams the evaluation report as a gzipped HTML document.',
       }),
       ApiParam({ name: 'websiteId', type: Number, description: 'Website identifier' }),
       ApiParam({ name: 'pageId', type: Number, description: 'Page identifier' }),
-      ApiBody({
-        description: 'Raw AccessMonitor evaluation payload',
-        schema: { type: 'string' },
-      }),
+      ApiParam({ name: 'evaluationId', type: Number, description: 'Evaluation identifier' }),
       ApiResponse({
-        status: 201,
-        description: 'External evaluation uploaded successfully',
+        status: 200,
+        description: 'Evaluation HTML streamed successfully',
+        content: { 'text/html': { schema: { type: 'string' } } },
       }),
-      ApiResponse({ status: 400, description: 'Bad Request - Invalid input data' }),
+      ApiResponse({ status: 400, description: 'Invalid identifier' }),
+      ApiResponse({ status: 404, description: 'Evaluation not found' }),
     ),
 
   evaluate: () =>
     applyDecorators(
       ApiOperation({
         summary: 'Trigger an evaluation for the given targets',
+        description:
+          'targetIds is required, with at least one id, for every trigger type except GLOBAL.',
       }),
       ApiBody({ type: EvaluationTriggerDTO }),
       ApiResponse({
         status: 201,
         description: 'Evaluation triggered successfully',
       }),
-      ApiResponse({ status: 400, description: 'Bad Request - Invalid input data' }),
+      ApiResponse({ status: 400, description: 'Unknown triggerType, or targetIds missing or invalid' }),
     ),
 
-  delete: () =>
+  deleteEvaluation: () =>
     applyDecorators(
       ApiOperation({
         summary: 'Delete a specific evaluation',
@@ -129,9 +117,14 @@ export const EvaluationDocs = {
         status: 200,
         description: 'Evaluation deleted successfully',
       }),
+      ApiResponse({
+        status: 400,
+        description: 'Invalid identifier, or the evaluation is frozen (use the frozen route)',
+      }),
       ApiResponse({ status: 404, description: 'Evaluation not found' }),
     ),
-  deleteFrozen: () =>
+
+  deleteFrozenEvaluation: () =>
     applyDecorators(
       ApiOperation({
         summary: 'Delete a frozen evaluation with a valid challenge key',
@@ -139,16 +132,27 @@ export const EvaluationDocs = {
       ApiParam({ name: 'websiteId', type: Number, description: 'Website identifier' }),
       ApiParam({ name: 'pageId', type: Number, description: 'Page identifier' }),
       ApiParam({ name: 'evaluationId', type: Number, description: 'Evaluation identifier' }),
-      ApiParam({
-        name: 'challengeKey',
-        type: String,
-        description: 'Destruction challenge key required to authorize the deletion',
+      ApiHeader({
+        name: 'X-Confirmation-Code',
+        required: false,
+        description:
+          'Code from the X-Destruction-Challenge header of the 428 response. Without it the request only asks for a challenge',
       }),
       ApiResponse({
         status: 200,
         description: 'Frozen evaluation deleted successfully',
       }),
-      ApiResponse({ status: 400, description: 'Bad Request - Invalid input data' }),
+      ApiResponse({
+        status: 428,
+        description:
+          'Confirmation required: the code is in the X-Destruction-Challenge header and is valid for X-Challenge-Expires-In seconds',
+      }),
+      ApiResponse({ status: 410, description: 'Challenge expired, used or never requested' }),
+      ApiResponse({ status: 422, description: 'Invalid confirmation code' }),
+      ApiResponse({
+        status: 400,
+        description: 'Invalid identifier, or the evaluation is not frozen',
+      }),
       ApiResponse({ status: 404, description: 'Evaluation not found' }),
     ),
 };

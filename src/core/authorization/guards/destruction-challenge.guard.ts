@@ -35,11 +35,11 @@ export class DestructionChallengeGuard implements CanActivate {
     const res = httpContext.getResponse<Response>();
 
     const userId = (req as any).user?.id || req.ip;
-    const resourceId = req.params.id;
+    const resourceId = req.params.evaluationId;
 
     if (!resourceId) {
       throw new HttpException(
-        'Missing route parameter id for destructive challenge validation',
+        'Missing route parameter evaluationId for destructive challenge validation',
         HttpStatus.BAD_REQUEST,
       );
     }
