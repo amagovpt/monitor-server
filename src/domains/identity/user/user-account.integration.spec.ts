@@ -244,12 +244,26 @@ describe('Users: accounts (Postgres)', () => {
       expect(result).not.toHaveProperty('password');
     });
 
+    const hashOf = async (id: number) => (await h.findUser(id))!.uniqueHash;
+
+    it('replaces the unique hash, which ends the sessions already open', async () => {
+      const { id } = await h.newUser({ password: PASSWORD });
+      const before = await hashOf(id);
+
+      await change(id, PASSWORD);
+
+      expect(await hashOf(id)).not.toBe(before);
+    });
+
     it('keeps the password when the current one is wrong', async () => {
       const { id } = await h.newUser({ password: PASSWORD });
+
+      const before = await hashOf(id);
 
       await expect(change(id, 'Wr0ng!pass')).rejects.toThrow(UnauthorizedException);
 
       expect(await accepts(id, PASSWORD)).toBe(true);
+      expect(await hashOf(id)).toBe(before);
     });
 
     it('requires the current password', async () => {

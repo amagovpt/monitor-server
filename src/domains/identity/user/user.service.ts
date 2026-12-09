@@ -81,7 +81,8 @@ export class UserService {
 
     const updateResult = await this.userRepository
       .getOrmRepository()
-      .update({ id: userId }, { password: newPasswordHash });
+      // A new hash: the tokens issued with the previous password stop being accepted
+      .update({ id: userId }, { password: newPasswordHash, uniqueHash: createRandomUniqueHash() });
 
     if (updateResult.affected === 0) {
       throw new UnauthorizedException();
