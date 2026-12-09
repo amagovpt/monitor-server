@@ -154,8 +154,8 @@ export class SSEService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  onModuleDestroy(): void {
+    // The Redis connection is closed by SseRedisModule, which created it
     this.eventBus$.complete();
-    await this.redisSubscriber.quit().catch(() => {});
   }
 }
