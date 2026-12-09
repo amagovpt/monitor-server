@@ -23,11 +23,20 @@ import { ContextFilterGuard } from 'src/core/authorization/guards/context.guard'
 import { UpdatePageContextDto } from './dto/update.page-context.dto';
 import { ContextMapByRole } from '../context/context.enum';
 import { PageDocs } from './page.swagger';
+import { PaginationResponse } from 'src/common/repositories/base.repository';
+import { PageDetailDTO } from './dto/response/page-detail.dto';
+import { PageWithEvaluationDTO } from './dto/response/page-with-evaluation.dto';
 import { DeletePagesDto } from './dto/delete-page.dto';
 import { FileSitemapInterceptor } from './interceptors/file-sitemap.interceptor';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
 import { AMS_ROLE_MANAGER } from 'src/core/authorization/policies/role.policies';
+import {
+  WEBSITE_EDITOR,
+  WEBSITE_MANAGER,
+  WEBSITE_VIEWER,
+} from 'src/core/authorization/policies/website.policies';
 
+@PageDocs.controller()
 @Controller('pages')
 export class PageController implements LoggableController {
   readonly logger = new Logger('PageController');
@@ -39,7 +48,10 @@ export class PageController implements LoggableController {
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
   })
-  async find(@CurrentUser() user: AuthenticatedUser, @Query() query: PageQueryRequestDTO) {
+  async find(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: PageQueryRequestDTO,
+  ): Promise<PaginationResponse<PageWithEvaluationDTO>> {
     return this.pageService.findAll(
       {
         pagination: { limit: query.pagination?.limit, page: query.pagination?.page },
@@ -55,17 +67,13 @@ export class PageController implements LoggableController {
   @Get('website/:websiteId/page/:pageId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_view',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_VIEWER,
   })
   async findOne(
     @Param('websiteId', ParseIntPipe) websiteId: number,
     @Param('pageId', ParseIntPipe) pageId: number,
     @CurrentUser() user: AuthenticatedUser,
-  ) {
+  ): Promise<PageDetailDTO> {
     return this.pageService.findPageById(websiteId, pageId, { user });
   }
 
@@ -73,11 +81,7 @@ export class PageController implements LoggableController {
   @Post('website/:websiteId/page')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_edit',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_EDITOR,
   })
   async create(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -92,11 +96,7 @@ export class PageController implements LoggableController {
   @Post('website/:websiteId/sitemap')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: {
-      objectType: 'website',
-      action: 'can_edit',
-      resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-    },
+    fga: WEBSITE_EDITOR,
   })
   async createFromSitemap(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -114,11 +114,7 @@ export class PageController implements LoggableController {
   @Delete('')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async bulkDelete(
     @Body() deletePagesDtos: DeletePagesDto,
@@ -137,14 +133,7 @@ export class PageController implements LoggableController {
   @Delete('website/:websiteId')
   @Protected({
     roles: [RoleSlug.ADMIN, RoleSlug.MONITOR],
-    fga: [
-      AMS_ROLE_MANAGER,
-      {
-        objectType: 'website',
-        action: 'can_manage',
-        resourceIdResolver: (ctx) => ctx.switchToHttp().getRequest().params.websiteId,
-      },
-    ],
+    fga: [AMS_ROLE_MANAGER, WEBSITE_MANAGER],
   })
   async bulkDeleteFromWebsite(
     @Param('websiteId', ParseIntPipe) websiteId: number,
@@ -158,14 +147,10 @@ export class PageController implements LoggableController {
   @Post('contexts')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async changePageContext(
-    @Body('contexts') updatePageContextDto: UpdatePageContextDto,
+    @Body() updatePageContextDto: UpdatePageContextDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.pageService.changePageContexts(
@@ -179,11 +164,7 @@ export class PageController implements LoggableController {
   @Post('website/:websiteId/page/:pageId/toggle-observatory')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async toggleObservatoryStatus(
     @Param('websiteId', ParseIntPipe) websiteId: number,

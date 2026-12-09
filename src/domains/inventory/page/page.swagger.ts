@@ -3,39 +3,50 @@ import {
   ApiOperation,
   ApiResponse,
   ApiTags,
-  ApiBearerAuth,
   ApiParam,
   ApiBody,
   ApiConsumes,
+  ApiExtraModels,
+  getSchemaPath,
 } from '@nestjs/swagger';
-import { Page } from './page.entity';
+import { PageWithEvaluationDTO } from './dto/response/page-with-evaluation.dto';
+import { PageDetailDTO } from './dto/response/page-detail.dto';
 import { UpdatePageContextDto } from './dto/update.page-context.dto';
 import { CreatePageDto } from './dto/create-page.dto';
 import { DeletePagesDto } from './dto/delete-page.dto';
 
 export const PageDocs = {
   controller: () =>
-    applyDecorators(
-      ApiTags('Pages'),
-      ApiBearerAuth(),
-      ApiResponse({ status: 401, description: 'Unauthorized - Missing or invalid JWT token' }),
-      ApiResponse({
-        status: 403,
-        description: 'Forbidden - Insufficient RBAC or ReBAC (OpenFGA) permissions',
-      }),
-    ),
+    // Bearer auth, 401 and 403 come from @Protected on each route
+    applyDecorators(ApiTags('Pages')),
 
   find: () =>
     applyDecorators(
       ApiOperation({
         summary: 'List pages filtered by context',
         description:
-          'Returns a paginated list of pages according to the provided filters, sorting and the contexts the user is authorized for.',
+          'Returns a paginated list of pages according to the provided filters, sorting and the contexts the user is authorized for. Each page comes with its most recent evaluation, or `null` when it was never evaluated. Deleted pages are never listed; archived ones are left out unless `archived` is requested.',
       }),
+      ApiExtraModels(PageWithEvaluationDTO),
       ApiResponse({
         status: 200,
         description: 'Paginated list of pages retrieved successfully',
-        type: [Page],
+        schema: {
+          type: 'object',
+          properties: {
+            data: { type: 'array', items: { $ref: getSchemaPath(PageWithEvaluationDTO) } },
+            pagination: {
+              type: 'object',
+              properties: {
+                totalItems: { type: 'number' },
+                itemCount: { type: 'number' },
+                itemsPerPage: { type: 'number' },
+                totalPages: { type: 'number' },
+                currentPage: { type: 'number' },
+              },
+            },
+          },
+        },
       }),
       ApiResponse({ status: 400, description: 'Invalid query parameters' }),
     ),
@@ -62,8 +73,8 @@ export const PageDocs = {
       }),
       ApiResponse({
         status: 200,
-        description: 'Page retrieved successfully',
-        type: Page,
+        description: 'Page retrieved successfully, with the score of its latest evaluation',
+        type: PageDetailDTO,
       }),
       ApiResponse({ status: 404, description: 'Page or website not found' }),
     ),
@@ -134,13 +145,32 @@ export const PageDocs = {
       }),
       ApiResponse({
         status: 201,
-        description: 'Pages created successfully from the sitemap',
+        description:
+          'Report of the import. `imported` counts the URLs kept after filtering (pages that already existed are included); `skipped` counts the URLs left out.',
+        schema: {
+          type: 'object',
+          properties: {
+            totalInFile: { type: 'number', example: 120 },
+            imported: { type: 'number', example: 100 },
+            skipped: {
+              type: 'object',
+              properties: {
+                otherOrigin: { type: 'number', example: 5 },
+                invalid: { type: 'number', example: 3 },
+                duplicates: { type: 'number', example: 12 },
+              },
+            },
+          },
+        },
       }),
       ApiResponse({
         status: 400,
-        description: 'File missing, invalid file type, file too large or invalid sitemap content',
+        description:
+          'File missing, invalid file type, invalid sitemap content or sitemap index (not supported)',
       }),
       ApiResponse({ status: 404, description: 'Website not found' }),
+      ApiResponse({ status: 413, description: 'File larger than 5MB' }),
+      ApiResponse({ status: 422, description: 'The website has an invalid URL configured' }),
     ),
 
   bulkDelete: () =>
@@ -148,12 +178,12 @@ export const PageDocs = {
       ApiOperation({
         summary: 'Bulk remove pages or detach contexts',
         description:
-          'Removes the context allocation associated with the user role. If the page has no remaining context allocated, it is permanently deleted.',
+          'Removes the context allocation associated with the user role, for pages of any website. A page left with no context is permanently deleted when it has no evaluations, and soft deleted when it has. IDs that are unknown, already deleted or outside the context of the user are ignored.',
       }),
       ApiBody({ type: DeletePagesDto }),
       ApiResponse({
         status: 200,
-        description: 'Pages processed/removed successfully',
+        description: 'Pages processed/removed successfully (empty response)',
       }),
       ApiResponse({
         status: 400,
@@ -166,7 +196,7 @@ export const PageDocs = {
       ApiOperation({
         summary: 'Bulk remove pages of a website',
         description:
-          'Removes the pages from the context of the user role. Page IDs that do not belong to the website are ignored. Requires `role:ams can_manage_users` or `website:can_manage` in OpenFGA.',
+          'Removes the pages from the context of the user role. A page left with no context is permanently deleted when it has no evaluations, and soft deleted when it has. Page IDs that do not belong to the website are ignored. Always requires manage permission on the website in OpenFGA (`website:can_manage`), also for who has `role:ams can_manage_users`.',
       }),
       ApiParam({
         name: 'websiteId',
@@ -176,7 +206,10 @@ export const PageDocs = {
         example: 10,
       }),
       ApiBody({ type: DeletePagesDto }),
-      ApiResponse({ status: 200, description: 'Pages processed/removed successfully' }),
+      ApiResponse({
+        status: 200,
+        description: 'Pages processed/removed successfully (empty response)',
+      }),
       ApiResponse({ status: 400, description: 'Invalid website ID or payload' }),
       ApiResponse({ status: 403, description: 'No permission to manage the website' }),
     ),
@@ -186,15 +219,15 @@ export const PageDocs = {
       ApiOperation({
         summary: 'Change the contexts assigned to a set of pages',
         description:
-          'Bulk update of contexts (e.g. Study Monitor, My Monitor) for the provided page IDs.',
+          'Replaces the contexts of the provided pages by the given ones: contexts not listed are removed, and at least one must be given.',
       }),
       ApiBody({
         type: UpdatePageContextDto,
-        description: 'Payload containing the list of pageIds and the new contexts',
+        description: 'The pageIds and the new contexts (at least one)',
       }),
       ApiResponse({
-        status: 200,
-        description: 'Contexts updated successfully',
+        status: 201,
+        description: 'Contexts updated successfully (empty response)',
       }),
       ApiResponse({ status: 400, description: 'Invalid context or page data' }),
     ),
@@ -204,7 +237,7 @@ export const PageDocs = {
       ApiOperation({
         summary: 'Toggle the Observatory status of a page',
         description:
-          'Enables or disables the Observatory flag for the specified page of a website.',
+          'Flips the Observatory flag of the page of the website. Only a page that is not deleted and has an AMS context can be changed.',
       }),
       ApiParam({
         name: 'websiteId',
@@ -222,9 +255,13 @@ export const PageDocs = {
       }),
       ApiResponse({
         status: 201,
-        description: 'Observatory status toggled successfully',
+        description: 'Observatory status toggled (empty response)',
       }),
       ApiResponse({ status: 400, description: 'Invalid website or page ID' }),
-      ApiResponse({ status: 404, description: 'Page or website not found' }),
+      ApiResponse({
+        status: 404,
+        description:
+          'Page not found: it does not exist, belongs to another website, is deleted or has no AMS context',
+      }),
     ),
 };

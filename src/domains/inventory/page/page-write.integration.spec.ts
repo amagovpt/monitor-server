@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 import { AuthenticatedUser, RoleSlug } from 'src/core/authentication/interfaces/types';
 import { AMS, createWebsite, MONITOR, OBSERVATORY } from 'test/factories';
@@ -43,6 +43,16 @@ describe('Pages: writing (Postgres)', () => {
         expect(await contextsOf(page.id)).toEqual([MONITOR]);
         expect(await pageRow(page.id)).toMatchObject({ created_by_id: monitor.id });
       }
+    });
+
+    it('throws NotFound and creates nothing when the website is soft deleted', async () => {
+      const deleted = await createWebsite(h.dataSource, { deletedAt: new Date() });
+
+      await expect(
+        h.service.create(deleted.id, { pagesUrl: [urlOf(deleted, '/a')] }, { user: monitor }),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(await pagesOf(deleted.id)).toEqual([]);
     });
 
     it('removes repeated urls and fragments', async () => {
@@ -162,14 +172,19 @@ describe('Pages: writing (Postgres)', () => {
     });
 
     it.each([
-      ['is not in the AMS context', () => own, [MONITOR]],
-      ['belongs to another website', () => other, [AMS]],
-    ])('ignores a page that %s', async (_label, website, contexts) => {
-      const page = await newPage(website().id, { contexts });
+      ['is not in the AMS context', () => own, { contexts: [MONITOR] }],
+      ['belongs to another website', () => other, { contexts: [AMS] }],
+      ['is soft deleted', () => own, { contexts: [AMS], deletedAt: new Date() }],
+    ])('throws NotFound and changes nothing when the page %s', async (_label, website, options) => {
+      const page = await newPage(website().id, options);
 
-      await toggle(page);
+      await expect(toggle(page)).rejects.toThrow(NotFoundException);
 
       expect(await flagOf(page)).toBe(false);
+    });
+
+    it('throws NotFound when the page does not exist', async () => {
+      await expect(toggle(999999)).rejects.toThrow(NotFoundException);
     });
   });
 });

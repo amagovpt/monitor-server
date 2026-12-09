@@ -7,7 +7,8 @@ import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { InjectRepository } from '@nestjs/typeorm/dist/common/typeorm.decorators';
 import { ContextEnum, getContextIdByCode } from '../context/context.enum';
 import { SecurityContext } from 'src/core/authentication/interfaces/types';
-import { PageEvalDTO } from './dto/page-detailed.dto';
+import { PageWithEvaluationDTO } from './dto/response/page-with-evaluation.dto';
+import { PageDetailDTO } from './dto/response/page-detail.dto';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import type { PageFilter, PageSort, PagePagination, PageQueryRequest, PageRecord } from './types';
 import {
@@ -118,7 +119,7 @@ export class PageRepository extends ContextAwareRepository<
 
   async findManyWithLastEvalScore(
     queryArgs: PageQueryRequest,
-  ): Promise<PaginationResponse<PageEvalDTO>> {
+  ): Promise<PaginationResponse<PageWithEvaluationDTO>> {
     const { filters, sortings, pagination } = queryArgs;
     const connection = this.getOrmRepository().manager.connection;
 
@@ -145,9 +146,12 @@ export class PageRepository extends ContextAwareRepository<
       `${this.alias}.website_id AS "websiteId"`,
       `${this.alias}.created_at AS "createdAt"`,
       `${this.alias}.updated_at AS "updatedAt"`,
-      ...(queryArgs.securityContext.user.context.id === 1
-        ? [`${this.alias}.is_in_observatory AS "isInObservatory"`]
-        : []),
+      `${this.alias}.is_in_observatory AS "isInObservatory"`,
+      `${this.alias}.created_by_id AS "createdById"`,
+      `${this.alias}.updated_by_id AS "updatedById"`,
+      `${this.alias}.deleted_at AS "deletedAt"`,
+      `${this.alias}.deleted_by_id AS "deletedById"`,
+      `${this.alias}.archived_at AS "archivedAt"`,
       `(
       SELECT json_build_object(
         'id', e.id,
@@ -189,12 +193,26 @@ export class PageRepository extends ContextAwareRepository<
     websiteId: number,
     pageId: number,
     securityContext: SecurityContext,
-  ): Promise<Page | null> {
+  ): Promise<PageDetailDTO | null> {
     const contextId = securityContext.user.context.id ?? null;
     if (contextId === null) return null;
 
     const query = this.getOrmRepository().createQueryBuilder(this.alias);
     query
+      .select([
+        `${this.alias}.id AS id`,
+        `${this.alias}.url AS url`,
+        `${this.alias}.website_id AS "websiteId"`,
+        `${this.alias}.is_in_observatory AS "isInObservatory"`,
+        `${this.alias}.created_at AS "createdAt"`,
+        `${this.alias}.updated_at AS "updatedAt"`,
+        `${this.alias}.created_by_id AS "createdById"`,
+        `${this.alias}.updated_by_id AS "updatedById"`,
+        `${this.alias}.deleted_at AS "deletedAt"`,
+        `${this.alias}.deleted_by_id AS "deletedById"`,
+        `${this.alias}.archived_at AS "archivedAt"`,
+        `${this.latestEvaluationScoreSql()}::float AS "score"`,
+      ])
       .where(`${this.alias}.id = :pageId`, { pageId })
       .andWhere(`${this.alias}.website_id = :websiteId`, { websiteId })
       .andWhere(`${this.alias}.deleted_at IS NULL`)
@@ -206,7 +224,7 @@ export class PageRepository extends ContextAwareRepository<
       )`,
         { contextId },
       );
-    return await query.getOne();
+    return (await query.getRawOne<PageDetailDTO>()) ?? null;
   }
 
   /** Returns the subset of the given page IDs that belong to the website. */
@@ -370,20 +388,28 @@ export class PageRepository extends ContextAwareRepository<
     website: number,
     pageId: number,
     securityContext: SecurityContext,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const query = `
       UPDATE pages
         SET is_in_observatory = NOT is_in_observatory,
             updated_by_id = $2::int,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = $1::int
-          AND website_id = $3::int  
+          AND website_id = $3::int
+          AND deleted_at IS NULL
           AND EXISTS (
-              SELECT 1 
-              FROM page_contexts_ams 
-              WHERE page_id = $1::int 
-          );
+              SELECT 1
+              FROM page_contexts_ams
+              WHERE page_id = $1::int
+          )
+        RETURNING id;
     `;
-    await this.dataSource.query(query, [pageId, securityContext.user.id ?? null, website]);
+    // Postgres gives [rows, rowCount] for an UPDATE
+    const [updated] = await this.dataSource.query(query, [
+      pageId,
+      securityContext.user.id ?? null,
+      website,
+    ]);
+    return updated.length > 0;
   }
 }

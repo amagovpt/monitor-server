@@ -5,6 +5,21 @@ import { AMS, createEvaluation, createWebsite, MONITOR } from 'test/factories';
 import { setupPageHarness } from 'test/harnesses/page.test-harness';
 import { ContextEnum } from '../context/context.enum';
 
+const PAGE_FIELDS = [
+  'archivedAt',
+  'createdAt',
+  'createdById',
+  'deletedAt',
+  'deletedById',
+  'evaluation',
+  'id',
+  'isInObservatory',
+  'updatedAt',
+  'updatedById',
+  'url',
+  'websiteId',
+];
+
 describe('Pages: reading (Postgres)', () => {
   const h = setupPageHarness();
   const { newPage } = h;
@@ -74,11 +89,40 @@ describe('Pages: reading (Postgres)', () => {
       expect(data[1]).toMatchObject({ id: never, evaluation: null });
     });
 
-    it('only exposes isInObservatory to the AMS context', async () => {
+    it('gives the same fields to every context, isInObservatory included', async () => {
       await newPage(own, { contexts: [AMS, MONITOR], isInObservatory: true });
 
-      expect((await list({}, admin)).data[0]).toHaveProperty('isInObservatory', true);
-      expect((await list()).data[0]).not.toHaveProperty('isInObservatory');
+      for (const user of [admin, monitor]) {
+        const [page] = (await list({}, user)).data;
+
+        expect(Object.keys(page).sort()).toEqual(PAGE_FIELDS);
+        expect(page).toMatchObject({ isInObservatory: true, evaluation: null });
+        expect(page).not.toHaveProperty('urlHash');
+      }
+    });
+
+    it('gives every field of the latest evaluation, with the score as a number', async () => {
+      const page = await newPage(own);
+      const evaluation = await createEvaluation(h.dataSource, {
+        pageId: page,
+        score: '6.8',
+        A: 4,
+        AA: 5,
+        AAA: 0,
+        tagCount: 562,
+      } as never);
+
+      const [listed] = (await list()).data;
+
+      expect(listed.evaluation).toEqual({
+        id: evaluation.id,
+        score: 6.8,
+        createdAt: expect.any(Date),
+        A: 4,
+        AA: 5,
+        AAA: 0,
+        tagCount: 562,
+      });
     });
 
     it('paginates', async () => {
@@ -139,10 +183,43 @@ describe('Pages: reading (Postgres)', () => {
   describe('findPageById', () => {
     const find = (pageId: number) => h.service.findPageById(own, pageId, { user: monitor });
 
-    it('returns the page', async () => {
+    it('returns the page, with no score when it was never evaluated', async () => {
       const page = await newPage(own);
 
-      expect(await find(page)).toMatchObject({ id: page, websiteId: own });
+      const found = await find(page);
+
+      expect(found).toMatchObject({ id: page, websiteId: own, score: null });
+      expect(Object.keys(found).sort()).toEqual([
+        'archivedAt',
+        'createdAt',
+        'createdById',
+        'deletedAt',
+        'deletedById',
+        'id',
+        'isInObservatory',
+        'score',
+        'updatedAt',
+        'updatedById',
+        'url',
+        'websiteId',
+      ]);
+      expect(found).not.toHaveProperty('urlHash');
+    });
+
+    it('gives the score of the most recent evaluation as a number', async () => {
+      const page = await newPage(own);
+      await createEvaluation(h.dataSource, {
+        pageId: page,
+        score: '4.0',
+        createdAt: new Date('2026-01-01'),
+      });
+      await createEvaluation(h.dataSource, {
+        pageId: page,
+        score: '8.5',
+        createdAt: new Date('2026-06-01'),
+      });
+
+      expect((await find(page)).score).toBe(8.5);
     });
 
     it.each([

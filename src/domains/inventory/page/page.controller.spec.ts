@@ -97,7 +97,7 @@ describe('PageController', () => {
 
   const pageIds = { pageIds: [3] };
   const pages = { pagesUrl: ['https://a.test/x'] };
-  const contexts = { contexts: { pageIds: [3], contexts: ['AMS'] } };
+  const contexts = { pageIds: [3], contexts: ['AMS'] };
 
   const routes = [
     ['get', '/pages/website/7/page/3', undefined, 200, 'findPageById', 'can_view', 'website:7'],
@@ -217,9 +217,18 @@ describe('PageController', () => {
     ['post', '/pages/website/7/sitemap', undefined],
     ['post', '/pages/website/7/sitemap', file('image.png')],
     ['delete', '/pages', { pageIds: [] }],
-    ['post', '/pages/contexts', { contexts: { pageIds: [1], contexts: ['NOPE'] } }],
-    ['post', '/pages/contexts', { contexts: { pageIds: [0], contexts: ['AMS'] } }],
-    ['post', '/pages/contexts', { contexts: { pageIds: 'x', contexts: ['AMS'] } }],
+    ['post', '/pages/contexts', { pageIds: [1], contexts: ['NOPE'] }],
+    ['post', '/pages/contexts', { pageIds: [0], contexts: ['AMS'] }],
+    ['post', '/pages/contexts', { pageIds: 'x', contexts: ['AMS'] }],
+    ['post', '/pages/contexts', { pageIds: [1.5], contexts: ['AMS'] }],
+    ['post', '/pages/contexts', { pageIds: [2147483648], contexts: ['AMS'] }],
+    // an empty list would take every context of the pages
+    ['post', '/pages/contexts', { pageIds: [1], contexts: [] }],
+    ['post', '/pages/contexts', { pageIds: [1], contexts: 'AMS' }],
+    ['delete', '/pages', { pageIds: [1.5] }],
+    ['delete', '/pages', { pageIds: [0] }],
+    ['delete', '/pages', { pageIds: [2147483648] }],
+    ['get', '/pages?filters[url]=https://x.test', undefined],
     ['delete', '/pages/website/7', {}],
     ['delete', '/pages/website/7', { pageIds: [] }],
     ['delete', '/pages/website/7', { pageIds: ['abc'] }],
