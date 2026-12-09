@@ -16,7 +16,7 @@ export class MaxOffsetLimitConstraint implements ValidatorConstraintInterface {
   async validate(value: any, args: ValidationArguments): Promise<boolean> {
     if (typeof value !== 'number') return false;
 
-    const envLimit = this.configService.get<number>('MAX_PAGINATION_LIMIT');
+    const envLimit = this.configService.get<number>('PAGINATION_MAX_LIMIT');
     const maxLimit = envLimit ? Number(envLimit) : 100;
 
     return value <= maxLimit;
