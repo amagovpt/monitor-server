@@ -113,7 +113,9 @@ CREATE TABLE evaluations_temp (
     is_deleted UInt8 DEFAULT 0,
     is_migrated UInt8 DEFAULT 0
 ) ENGINE = ReplacingMergeTree(version, is_deleted)
-ORDER BY (website_id, page_id, evaluation_id, rule_id);
+ORDER BY (website_id, page_id, evaluation_id, rule_id)
+-- The consumer sends a token with each batch: without this setting it is ignored
+SETTINGS non_replicated_deduplication_window = 100;
 
 
 DROP TABLE IF EXISTS latest_page_evaluations_temp;
