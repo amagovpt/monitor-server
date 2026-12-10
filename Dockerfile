@@ -1,4 +1,4 @@
-FROM node:22-alpine AS base
+FROM node:22-alpine3.23 AS base
 WORKDIR /app
 
 COPY package*.json ./
@@ -7,8 +7,10 @@ FROM base AS development
 RUN npm ci
 
 # Instalar Chromium e dependências de sistema necessárias para o Playwright no Alpine
+# Only Chromium is pinned: Playwright 1.61 is built for Chromium 149
+# hadolint ignore=DL3018
 RUN apk add --no-cache \
-    chromium \
+    'chromium=~149' \
     nss \
     freetype \
     harfbuzz \
@@ -20,6 +22,7 @@ RUN apk add --no-cache \
 
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium-browser
+ENV CRAWLEE_DEFAULT_BROWSER_PATH=/usr/bin/chromium-browser
 
 COPY . .
 EXPOSE 3000
@@ -32,16 +35,19 @@ RUN npm ci && \
     npm run build
 
 
-FROM node:22-alpine AS production
+FROM node:22-alpine3.23 AS production
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium-browser
+ENV CRAWLEE_DEFAULT_BROWSER_PATH=/usr/bin/chromium-browser
 ENV HOME=/tmp
 
+# Only Chromium is pinned: Playwright 1.61 is built for Chromium 149
+# hadolint ignore=DL3018
 RUN apk add --no-cache \
-    chromium \
+    'chromium=~149' \
     nss \
     freetype \
     harfbuzz \
