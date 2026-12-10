@@ -1,14 +1,10 @@
-# Monitor Server System
+# Monitor Server
 
-Bem-vindo ao repositório do Monitor Server System.
+Backend of the Access Monitor Suite, version 2. It manages the websites and pages of public entities, crawls them, evaluates their web accessibility and serves the results, reports, stamps and statements to its users and to the public Observatory.
 
-## Arquitetura
+## Architecture
 
-Para uma visão detalhada sobre o desenho do sistema, incluindo os contextos de negócio e a estrutura técnica de contêineres, consulta a nossa documentação oficial:
-
-# System Architecture
-
-## Level 1: Business Context
+### Business context
 
 ```mermaid
 graph LR
@@ -29,7 +25,7 @@ graph LR
     System -->|Crawl and evaluate, on request or quarterly| TargetWeb
 ```
 
-## Level 2: Container Architecture
+### Containers
 
 ```mermaid
 graph TD
@@ -70,49 +66,59 @@ graph TD
     API -->|Read and delete reports| S3
 ```
 
-## Evaluation Processing
+The evaluation and ingestion flows are described in [Data Pipelines](docs/system/data-pipelines.md).
 
-```mermaid
-graph TD
-    Request([API request or quarterly cron]) -->|website jobs| Dispatch[(Page dispatch queues)]
-    Request -->|page jobs| Eval[(Evaluation queues: public, private, quarterly)]
-    Dispatch -->|Page extractors| Eval
-    Upload([AMS user uploads an exported report]) --> Outbox[(Outbox in PostgreSQL)]
-    Outbox -->|Relayer, every 5s| UploadQ[(Upload queue)]
+## Requirements
 
-    Eval --> Worker[Evaluation workers]
-    UploadQ --> UploadW[Upload worker]
-    Worker --> S3[(S3: report files)]
-    UploadW --> S3
-    Worker --> PG[(PostgreSQL: evaluation and page status)]
-    UploadW --> PG
-    Worker -->|AMS only| Stream[(Redis Stream)]
-    UploadW --> Stream
+- Node.js 22
+- PostgreSQL, Redis, ClickHouse and [OpenFGA](https://openfga.dev)
+- An S3 bucket (see `template.yaml`)
+- The [monitor-evaluations](https://github.com/amagovpt/monitor-evaluations) service, required to run evaluations and report uploads
 
-    Eval -->|3 attempts failed| DLQ[(Dead letter queues)]
-    UploadQ -->|attempts failed| DLQ
+Ensure PostgreSQL, Redis, ClickHouse, OpenFGA, S3, and `monitor-evaluations` are running before starting the server (the API can boot for basic routes/Swagger, but evaluation and ingestion flows depend on the worker service).
+
+## Getting started
+
+```bash
+npm ci
+cp .env.example .env.dev   # fill in the values
+fga store create --model openfga/model.fga   # gives FGA_STORE_ID and FGA_MODEL_ID
+npm run start:dev
 ```
 
-## Evaluation Data Ingestion
+Database schemas and initial seed data are not versioned in this repository, request the baseline SQL dump/scripts from the team and apply them before starting the server.
 
-```mermaid
-graph TD
-    Stream[(Redis Stream)] -->|Batches| Consumer[EvaluationConsumer in monitor-server]
-    Consumer -->|XACK and XDEL| Stream
-    Consumer -->|Rows that keep failing| Dead[(Dead stream)]
-    Consumer --> Temp
+The API listens on `http://localhost:3000` and the Swagger documentation is at `/api`.
 
-    subgraph CH [ClickHouse]
-        Temp[evaluations_temp: current quarter]
-        Final[evaluations: closed quarters]
-        Temp -->|refresh every 2 min| LatestTemp[latest_page_evaluations_temp]
-        Final -->|materialized view| Latest[latest_page_evaluations]
-        LatestTemp --> Views[Latest evaluation per page views]
-        Latest --> Views
-        Views -->|refresh every 2 to 5 min| Stats[Global, rules and directory statistics]
-    end
+## Tests and checks
 
-    Closure([Quarterly closure]) -->|Copy the latest of each page| Final
-    Views --> API[Analytics API]
-    Stats --> API
-```
+| Command                    | What it does                                    |
+| -------------------------- | ----------------------------------------------- |
+| `npm run test:unit`        | Unit tests                                      |
+| `npm run test:integration` | Integration tests, with Testcontainers          |
+| `npm run openfga:test`     | Authorization model tests (needs the `fga` CLI) |
+| `npm run semgrep:test`     | Tests of the custom security rules              |
+| `npm run lint`             | ESLint, fixing what it can                      |
+| `npm run build`            | Production build                                |
+
+## Project structure
+
+| Path                                | Content                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------- |
+| `src/core`                          | Infrastructure: authentication, authorization, queues, cache, ClickHouse, telemetry   |
+| `src/domains`                       | Business areas: identity, inventory, allocations, audit engine, compliance, analytics |
+| `src/integrations`                  | Interfaces for external systems: Observatory and seal API                             |
+| `src/common`                        | Shared repositories, decorators, DTOs and utilities                                   |
+| `openfga`, `clickhouse`, `postgres` | Authorization model and database scripts                                              |
+
+## Documentation
+
+- [System context](docs/system/c4-context.md)
+- [Data pipelines](docs/system/data-pipelines.md)
+- [Quarterly cycle](docs/core-domain/quarterly-cycle.md)
+- [Permissions matrix](docs/security/permissions-matrix.md)
+- [Autenticação.Gov integration](docs/security/authn-gov-integration.md)
+
+## License
+
+[MIT](LICENSE) © ARTE | Agência para a Reforma Tecnológica do Estado, I.P.
