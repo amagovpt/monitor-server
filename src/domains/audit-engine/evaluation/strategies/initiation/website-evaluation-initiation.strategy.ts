@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, ForbiddenException } from '@nestjs/common';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
 import { RoleSlug, SecurityContext } from '@core/authentication/interfaces/types';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -60,7 +60,7 @@ export class WebsiteEvaluationInitiationStrategy implements EvaluationInitiator,
         opts: {
           jobId: `ctx-${context.user.context.id}-website-${websiteId}`,
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: true,
         },
       };
     });

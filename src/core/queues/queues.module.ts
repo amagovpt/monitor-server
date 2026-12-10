@@ -1,14 +1,12 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { BullBoardModule } from '@bull-board/nestjs';
-import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
 import { QUEUE_NAMES, DEFAULT_JOB_OPTIONS } from './queues.config';
-import { ExpressAdapter } from '@bull-board/express';
 import { ConfigService } from '@nestjs/config';
 import { QueueMetricsService } from './queue-metrics.service';
 import { QueuesController } from './queue.controller';
-import { QueueManagementService } from './queue-management.service';
-import { BullMQOtel } from 'bullmq-otel'; 
+import { BoardAccessModule, boardQueue, boardRootOptions } from './board/board.module';
+import { BullMQOtel } from 'bullmq-otel';
 
 // Retention (in seconds) for jobs kept in the evaluation DLQs
 const EVAL_DLQ_RETENTION = {
@@ -22,16 +20,24 @@ const EVAL_DLQ_JOB_OPTIONS = {
   removeOnFail: { ...EVAL_DLQ_RETENTION },
 };
 
+/**
+ * Only for the queues of evaluations, uploads and crawls, and their workers: BullMQ carries
+ * the trace of whoever adds a job to whoever processes it.
+ */
+const TRACED = {
+  telemetry: new BullMQOtel({
+    tracerName: process.env.OTEL_SERVICE_NAME || 'monitor-server',
+    meterName: process.env.OTEL_SERVICE_NAME || 'monitor-server',
+    enableMetrics: true,
+  }),
+};
+
 @Module({
   imports: [
+    BoardAccessModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        const telemetry = new BullMQOtel({
-          tracerName: process.env.OTEL_SERVICE_NAME || 'monitor-server',
-          meterName: process.env.OTEL_SERVICE_NAME || 'monitor-server',
-          enableMetrics: true,
-        });
         const redisPassword = configService.get<string>('REDIS_PASSWORD');
         return {
           connection: {
@@ -40,12 +46,12 @@ const EVAL_DLQ_JOB_OPTIONS = {
             db: configService.get<number>('REDIS_DB_BULL') || 0,
             ...(redisPassword ? { password: redisPassword } : {}),
           },
-          telemetry,
         };
       },
     }),
     BullModule.registerQueue(
       {
+        ...TRACED,
         name: QUEUE_NAMES.CRAWL_PRIVATE,
         defaultJobOptions: {
           ...DEFAULT_JOB_OPTIONS,
@@ -60,6 +66,7 @@ const EVAL_DLQ_JOB_OPTIONS = {
         },
       },
       {
+        ...TRACED,
         name: QUEUE_NAMES.EVAL_PUBLIC,
         defaultJobOptions: {
           ...DEFAULT_JOB_OPTIONS,
@@ -78,6 +85,7 @@ const EVAL_DLQ_JOB_OPTIONS = {
         defaultJobOptions: EVAL_DLQ_JOB_OPTIONS,
       },
       {
+        ...TRACED,
         name: QUEUE_NAMES.EVAL_PRIVATE,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       },
@@ -86,16 +94,23 @@ const EVAL_DLQ_JOB_OPTIONS = {
         defaultJobOptions: EVAL_DLQ_JOB_OPTIONS,
       },
       {
+        ...TRACED,
         name: QUEUE_NAMES.CRAWL_PUBLIC,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       },
+      { ...TRACED, name: QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH },
+      { ...TRACED, name: QUEUE_NAMES.EVAL_QUARTERLY, defaultJobOptions: DEFAULT_JOB_OPTIONS },
+      { name: QUEUE_NAMES.EVAL_QUARTERLY_DLQ, defaultJobOptions: EVAL_DLQ_JOB_OPTIONS },
+      { ...TRACED, name: QUEUE_NAMES.EVAL_UPLOAD },
+      { name: QUEUE_NAMES.EVAL_UPLOAD_DLQ },
       { name: QUEUE_NAMES.CRAWL_PRIVATE_DLQ },
       { name: QUEUE_NAMES.CRAWL_PUBLIC_DLQ },
-      { name: QUEUE_NAMES.PRIVATE_PAGE_DISPATCH },
-      { name: QUEUE_NAMES.PUBLIC_PAGE_DISPATCH },
+      { ...TRACED, name: QUEUE_NAMES.PRIVATE_PAGE_DISPATCH },
+      { ...TRACED, name: QUEUE_NAMES.PUBLIC_PAGE_DISPATCH },
       { name: QUEUE_NAMES.AUTHORIZATION, defaultJobOptions: DEFAULT_JOB_OPTIONS },
       { name: QUEUE_NAMES.EVALUATION_RESOURCE, defaultJobOptions: DEFAULT_JOB_OPTIONS },
       { name: QUEUE_NAMES.EVALUATION_RESOURCE_DLQ },
+      { name: QUEUE_NAMES.OUTBOX_DLQ },
       {
         name: QUEUE_NAMES.EVAL_PRIVATE_ROLLBACK,
         defaultJobOptions: {
@@ -108,30 +123,30 @@ const EVAL_DLQ_JOB_OPTIONS = {
       },
     ),
     BullBoardModule.forFeature(
-      { name: QUEUE_NAMES.CRAWL_PRIVATE, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVAL_PUBLIC, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVAL_PRIVATE, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.CRAWL_PUBLIC, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.AUTHORIZATION, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVAL_PUBLIC_DLQ, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVAL_PRIVATE_DLQ, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.CRAWL_PRIVATE_DLQ, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.CRAWL_PUBLIC_DLQ, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.PRIVATE_PAGE_DISPATCH, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.PUBLIC_PAGE_DISPATCH, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVALUATION_RESOURCE, adapter: BullMQAdapter },
-      { name: QUEUE_NAMES.EVALUATION_RESOURCE_DLQ, adapter: BullMQAdapter },
+      boardQueue(QUEUE_NAMES.CRAWL_PRIVATE),
+      boardQueue(QUEUE_NAMES.EVAL_PUBLIC),
+      boardQueue(QUEUE_NAMES.EVAL_PRIVATE),
+      boardQueue(QUEUE_NAMES.CRAWL_PUBLIC),
+      boardQueue(QUEUE_NAMES.AUTHORIZATION),
+      boardQueue(QUEUE_NAMES.EVAL_PUBLIC_DLQ),
+      boardQueue(QUEUE_NAMES.EVAL_PRIVATE_DLQ),
+      boardQueue(QUEUE_NAMES.CRAWL_PRIVATE_DLQ),
+      boardQueue(QUEUE_NAMES.CRAWL_PUBLIC_DLQ),
+      boardQueue(QUEUE_NAMES.PRIVATE_PAGE_DISPATCH),
+      boardQueue(QUEUE_NAMES.PUBLIC_PAGE_DISPATCH),
+      boardQueue(QUEUE_NAMES.EVALUATION_RESOURCE),
+      boardQueue(QUEUE_NAMES.EVALUATION_RESOURCE_DLQ),
+      boardQueue(QUEUE_NAMES.OUTBOX_DLQ),
+      boardQueue(QUEUE_NAMES.EVAL_UPLOAD),
+      boardQueue(QUEUE_NAMES.EVAL_UPLOAD_DLQ),
+      boardQueue(QUEUE_NAMES.QUARTERLY_PAGE_DISPATCH),
+      boardQueue(QUEUE_NAMES.EVAL_QUARTERLY),
+      boardQueue(QUEUE_NAMES.EVAL_QUARTERLY_DLQ),
     ),
-    BullBoardModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        route: configService.get<string>('BULL_BOARD_ROUTE') || '/admin/queues',
-        adapter: ExpressAdapter,
-      }),
-    }),
+    BullBoardModule.forRootAsync(boardRootOptions),
   ],
   controllers: [QueuesController],
-  providers: [QueueMetricsService, QueueManagementService],
-  exports: [BullModule, QueueMetricsService, QueueManagementService],
+  providers: [QueueMetricsService],
+  exports: [BullModule, QueueMetricsService],
 })
 export class QueuesModule {}

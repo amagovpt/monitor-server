@@ -1,5 +1,4 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { WebsiteDetailDTO } from './dto/website-detail.dto';
 
 import { Website } from './website.entity';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
@@ -8,11 +7,12 @@ import { WebsiteRepository } from './repositories/website.repository';
 import { UpdateWebsiteDto } from './dto/update-website.dto';
 import { CreateWebsiteDto } from './dto/create-website.dto';
 import { BaseService } from 'src/common/services/base.service';
-import { ContextEnum, ContextMap } from '../context/context.enum';
-import { WebsiteDTO } from './dto/website.dto';
+import { ContextEnum, ContextMapByRole } from '../context/context.enum';
+import { WebsiteDTO } from './dto/response/website.dto';
 import { WebsiteQueryRequestDTO } from './dto/request/query/website-query-request.dto';
 import { plainToInstance } from 'class-transformer';
-import { WebsiteWithAvgScore } from './types';
+import { WebsiteWithScoreDTO } from './dto/response/website-with-score.dto';
+import { WebsiteDetailDTO } from './dto/response/website-detail.dto';
 
 @Injectable()
 export class WebsiteService extends BaseService {
@@ -24,7 +24,7 @@ export class WebsiteService extends BaseService {
     queryArgs: WebsiteQueryRequestDTO,
     contexts: ContextEnum[],
     securityContext: SecurityContext,
-  ): Promise<PaginationResponse<WebsiteWithAvgScore>> {
+  ): Promise<PaginationResponse<WebsiteWithScoreDTO>> {
     const query = {
       filters: queryArgs.filters || {},
       sortings: queryArgs.sorts || {},
@@ -32,54 +32,56 @@ export class WebsiteService extends BaseService {
       contexts,
       securityContext,
     };
-    return this.repository.findManyWithAvgScoreSecure(query);
+    const { data, meta } = await this.repository.findManyWithAvgScoreSecure(query);
+    return {
+      data: plainToInstance(WebsiteWithScoreDTO, data, { excludeExtraneousValues: true }),
+      meta,
+    };
   }
 
   async createWebsite(
     createDto: CreateWebsiteDto,
     securityContext: SecurityContext,
-  ): Promise<Website> {
+  ): Promise<WebsiteDTO> {
     const actorId = securityContext.user.id;
 
     const website = this.repository.orm.create();
     Object.assign(website, createDto);
     website.createdById = actorId;
-    website.contexts = [{ id: securityContext.user.context.id } as any];
 
-    const savedWebsite = await this.repository.createWebsite(website);
+    // A website starts in the context of who creates it
+    const savedWebsite = await this.repository.createWebsite(website, securityContext, [
+      ContextMapByRole[securityContext.user.role_slug],
+    ]);
 
     if (!savedWebsite) {
       throw new Error('Failed to create website');
     }
 
-    return savedWebsite;
+    return this.toDto(savedWebsite);
   }
 
   async findOne(id: number, securityContext: SecurityContext): Promise<WebsiteDetailDTO> {
-    const website: Website | null = await this.repository.orm.findOne({
-      where: { id },
-      relations: ['institution'],
-    });
+    const website = await this.repository.findOneWithAvgScore(id, securityContext.user.context.id);
 
     if (!website) {
       throw new NotFoundException(`Website with ID ${id} not found`);
     }
-    const websiteDetail = plainToInstance(WebsiteDetailDTO, website);
-    return websiteDetail;
+    return plainToInstance(WebsiteDetailDTO, website, { excludeExtraneousValues: true });
   }
 
   async update(
     websiteId: number,
     updateDto: UpdateWebsiteDto,
     securityContext: SecurityContext,
-  ): Promise<Website> {
-    const website = await this.repository.findById(websiteId);
+  ): Promise<WebsiteDTO> {
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }
     Object.assign(website, updateDto);
     website.updatedById = securityContext.user.id;
-    return await this.repository.save(website);
+    return this.toDto(await this.repository.save(website));
   }
 
   async delete(ids: number[], securityContext: SecurityContext): Promise<void> {
@@ -90,25 +92,23 @@ export class WebsiteService extends BaseService {
     websiteId: number,
     baseUrl: string,
     securityContext: SecurityContext,
-  ): Promise<Website> {
-    const website = await this.repository.findById(websiteId);
+  ): Promise<WebsiteDTO> {
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }
-    return await this.repository.changeWebsiteUrl(website, baseUrl, securityContext);
+    return this.toDto(await this.repository.changeWebsiteUrl(website, baseUrl, securityContext));
   }
 
-  async changeWebsiteContexts(
-    websiteId: number,
-    contexts: ContextEnum[],
-    actorId: number,
-  ): Promise<WebsiteDTO> {
-    const website = await this.repository.findById(websiteId);
+  async changeWebsiteContexts(websiteId: number, contexts: ContextEnum[]): Promise<WebsiteDTO> {
+    const website = await this.repository.findActiveById(websiteId);
     if (!website) {
       throw new NotFoundException(`Website with ID ${websiteId} not found`);
     }
-    website.contexts = contexts.map((context) => ({ id: ContextMap[context] })) as any[];
-    await this.repository.save(website);
-    return website;
+    return this.toDto(await this.repository.replaceContexts(website, contexts));
+  }
+
+  private toDto(website: Website): WebsiteDTO {
+    return plainToInstance(WebsiteDTO, website, { excludeExtraneousValues: true });
   }
 }

@@ -1,41 +1,56 @@
-import { Injectable } from "@nestjs/common";
-import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
-import { WebsiteStamp } from "./stamp.entity";
-import { AuditStatus } from "src/common/enums/audit-status.enum";
-import { StampLevel } from "./enums/stamp-level.enum";
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { plainToInstance } from 'class-transformer';
+import { IsNull, Repository } from 'typeorm';
+
+import { Website } from 'src/domains/inventory/website/website.entity';
+import { StampLevel } from './enums/stamp-level.enum';
+import { StampResponseDTO } from './dto/stamp-response.dto';
+import { WebsiteStamp } from './stamp.entity';
 
 @Injectable()
-
 export class WebsiteStampService {
   constructor(
     @InjectRepository(WebsiteStamp)
     private readonly stampRepo: Repository<WebsiteStamp>,
   ) {}
 
+  /** `null` when the website has no stamp yet. */
+  async getStampByWebsiteId(websiteId: number): Promise<StampResponseDTO | null> {
+    await this.assertWebsiteExists(websiteId);
+    const stamp = await this.stampRepo.findOne({ where: { websiteId } });
 
-  async getStampByWebsiteId(websiteId: number): Promise<WebsiteStamp | null> {
-    return this.stampRepo.findOne({ where: { websiteId } });
+    return stamp && this.toResponse(stamp);
   }
 
   async upsertStamp(
     websiteId: number,
     status: StampLevel,
-    createdAt:Date,
-    createdById: number,
-  ): Promise<WebsiteStamp> {
-    let stamp = await this.getStampByWebsiteId(websiteId);
+    stampDate: Date,
+    userId: number,
+  ): Promise<StampResponseDTO> {
+    await this.assertWebsiteExists(websiteId);
 
-    if (!stamp) {
-      stamp = this.stampRepo.create({ 
-        websiteId,
-        createdById,
-        createdAt 
-      });
-    }else{
-    stamp.updatedAt = createdAt;
-    stamp.stamp = status;
+    const existing = await this.stampRepo.findOne({ where: { websiteId } });
+    const stamp = existing ?? this.stampRepo.create({ websiteId, createdById: userId });
+    if (existing) {
+      stamp.updatedById = userId;
     }
-    return this.stampRepo.save(stamp);
+    stamp.stamp = status;
+    stamp.stampDate = stampDate;
+
+    return this.toResponse(await this.stampRepo.save(stamp));
+  }
+
+  /** Soft-deleted websites count as non-existent. */
+  private async assertWebsiteExists(websiteId: number): Promise<void> {
+    const website = { id: websiteId, deletedAt: IsNull() };
+    if (!(await this.stampRepo.manager.existsBy(Website, website))) {
+      throw new NotFoundException(`Website with id ${websiteId} not found.`);
+    }
+  }
+
+  private toResponse(stamp: WebsiteStamp): StampResponseDTO {
+    return plainToInstance(StampResponseDTO, stamp, { excludeExtraneousValues: true });
   }
 }

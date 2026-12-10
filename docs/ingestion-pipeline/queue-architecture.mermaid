@@ -1,40 +1,55 @@
+%% Names as in src/core/queues/queues.config.ts
 graph LR
-    subgraph IngestionLayer [Triggers & Ingestion]
-        APIRequest((HTTP API / Client Request))
+    subgraph Triggers
+        PageT([PAGE trigger])
+        WebT([WEBSITE trigger])
+        AmsT([TAG, INSTITUTION, DIRECTORY])
+        GlobalT([GLOBAL trigger and day 14 cron])
     end
 
-    subgraph Infrastructure [Data & Storage Tier]
-        StorageDrive[(Storage Drive / S3 Bucket)]
-        Postgres[(PostgreSQL Database)]
-        Redis[(Redis / BullMQ)]
+    subgraph Dispatch ["Page dispatch, consumed by monitor-server"]
+        PubD[(public-page-dispatch)]
+        PrivD[(private-page-dispatch)]
+        QuarD[(quarterly-ams-page-dispatch)]
     end
 
-    subgraph EvaluationWorker [Single Queue Worker Pipeline]
-        EvalQueue((BullMQ Queue))
-        EvalWorker((Worker Node))
-        ComputeAction((1 Compute Evaluation))
-        HydrateAction((2 Process & Compress Data))
-        StorageAction((3 Save to Storage))
-        DBAction((4 Upsert DB Transaction))
-        EvalRetry((Backoff & Retry))
-        EvalDLQ((BullMQ DLQ))
-        EvalSuccess((Success State))
+    subgraph Evaluation ["Evaluation, consumed by monitor-evaluations"]
+        Pub[(evaluation-queue-public)]
+        Priv[(evaluation-queue-private)]
+        Quar[(evaluation-queue-quarterly-ams)]
     end
 
-    %% Flow: Single Queue Architecture with Idempotency
-    APIRequest -->|1 Enqueue with Deterministic jobId: eval_id| EvalQueue
-    EvalQueue -->|Consume| EvalWorker
-    
-    EvalWorker -->|Check State / Guard Clause| Postgres
-    EvalWorker -->|Execute| ComputeAction
-    ComputeAction --> HydrateAction
-    HydrateAction -->|Deterministic Path| StorageAction
-    StorageAction -->|PutObject| StorageDrive
-    HydrateAction -->|Upsert on eval_id| DBAction
-    DBAction --> Postgres
+    subgraph DLQ ["Dead letter queues"]
+        PubX[(evaluation-queue-public-dlq)]
+        PrivX[(evaluation-queue-private-dlq)]
+        QuarX[(evaluation-queue-quarterly-ams-dlq)]
+    end
 
-    EvalWorker -->|Job Error / Max Retries Reached| EvalRetry
-    EvalWorker -->|Execution Complete / Short-Circuit| EvalSuccess
-    
-    EvalRetry -->|Re-queue Under Max Attempts| EvalQueue
-    EvalRetry -->|Exhausted Attempts| EvalDLQ
+    PageT -->|Monitor| Pub
+    PageT -->|Admin| Priv
+    WebT -->|Monitor| PubD
+    WebT -->|Admin| PrivD
+    AmsT --> PrivD
+    GlobalT --> QuarD
+
+    PubD --> Pub
+    PrivD --> Priv
+    QuarD --> Quar
+
+    Pub -->|"last attempt fails"| PubX
+    Priv -->|"last attempt fails"| PrivX
+    Quar -->|"last attempt fails"| QuarX
+
+    PubX --> PubS["Server: SSE evaluation:failed to MONITOR"]
+    PrivX --> PrivS["Server: SSE evaluation:failed to AMS"]
+    QuarX --> QuarS["No consumer: jobs are kept for inspection"]
+
+    Outbox([Outbox]) --> Res[(evaluation-resource-queue)]
+    Res --> ResW["Server: removal of files and data, quarterly closure"]
+    Outbox --> Auth[(authorization-queue)]
+    Outbox -->|"after 5 resends"| OutX[("outbox-dlq: no consumer, kept for inspection")]
+
+    Priv -.->|"metrics rollback"| Roll[(evaluation-queue-private-rollback)]
+    Quar -.->|"metrics rollback"| Roll
+    Roll --> RollW["Server: EvaluationRollbackWorker, after 2 minutes, 3 attempts"]
+    RollW -->|"last attempt fails"| RollX[(evaluation-queue-private-rollback-dlq)]

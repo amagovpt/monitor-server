@@ -2,7 +2,7 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [main, develop, monitor-server-v2]
+    branches: [main, develop, develop-v2]
   pull_request:
     branches: [main, develop]
 
@@ -55,7 +55,7 @@ jobs:
             gnupg \
             libatk1.0-0 \
             libatk-bridge2.0-0t64 \
-            libgdk-pixbuf2.0-0 \
+            libgdk-pixbuf-2.0-0 \
             libgtk-3-0t64 \
             libgbm-dev \
             libnss3 \

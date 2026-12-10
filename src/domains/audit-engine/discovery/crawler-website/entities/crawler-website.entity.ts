@@ -48,6 +48,10 @@ export class CrawlerWebsite implements IdentifiableModel, Auditable {
 
   pageCount?: number;
 
+  /** When a worker last started this crawl. */
+  @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
+  startedAt: Date | null;
+
   @CreateDateColumn({
     name: 'created_at',
     type: 'timestamptz',

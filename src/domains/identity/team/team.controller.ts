@@ -7,6 +7,7 @@ import {
   Body,
   Query,
   Delete,
+  Patch,
   HttpCode,
   ParseIntPipe,
 } from '@nestjs/common';
@@ -20,6 +21,12 @@ import { TeamDTO } from './dto/team.dto';
 import { TeamQueryDTO } from './dto/request/team-request.dto';
 import { PaginationResponse } from 'src/common/repositories/base.repository';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import {
+  AMS_ROLE_EDITOR,
+  AMS_ROLE_MANAGER,
+  AMS_ROLE_VIEWER,
+} from 'src/core/authorization/policies/role.policies';
+import { UpdateTeamDTO } from './dto/update-team.dto';
 
 @TeamDocs.controller()
 @Controller('teams')
@@ -30,11 +37,7 @@ export class TeamController {
   @Post()
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async createTeam(
     @CurrentUser() user: AuthenticatedUser,
@@ -47,11 +50,7 @@ export class TeamController {
   @Get(':id')
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_view_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_VIEWER,
   })
   async getTeamById(@Param('id', ParseIntPipe) id: number): Promise<TeamDTO> {
     return await this.teamService.getTeamById(id);
@@ -61,6 +60,7 @@ export class TeamController {
   @Get()
   @Protected({
     roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_VIEWER,
   })
   async getAllTeams(
     @Query() query: TeamQueryDTO,
@@ -68,16 +68,26 @@ export class TeamController {
   ): Promise<PaginationResponse<TeamDTO>> {
     return await this.teamService.getAllTeams(query, { user });
   }
+  @TeamDocs.updateTeam()
+  @Patch(':id')
+  @Protected({
+    roles: [RoleSlug.ADMIN],
+    fga: AMS_ROLE_EDITOR,
+  })
+  async updateTeam(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateTeamDTO: UpdateTeamDTO,
+  ): Promise<TeamDTO> {
+    return await this.teamService.updateTeam(user, id, updateTeamDTO);
+  }
+
   @TeamDocs.deleteTeam()
   @Delete(':id')
   @HttpCode(204)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async deleteTeam(@Param('id', ParseIntPipe) id: number): Promise<void> {
     await this.teamService.deleteTeam(id);

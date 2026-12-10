@@ -1,119 +1,56 @@
 sequenceDiagram
     autonumber
-    actor Client as Client / Frontend
-    participant Controller as API Controller
-    participant Service as EvaluationService
-    participant EvalRepo as EvaluationsRepository
-    participant OutboxSvc as OutboxService
-    participant PG as PostgreSQL (OLTP)
-    participant Relay as Outbox Relay (Poller / CDC)
-    participant BullMQ as BullMQ (Redis Queue)
-    participant Worker as EvaluationProcessorWorker
-    participant Storage as Storage (Local / S3)
-    participant Stream as Redis Stream (Creations Buffer)
-    participant BatchWorker as EvaluationBatchWorker
-    participant IngestionWorker as ClickHouseIngestionWorker
-    participant CH as ClickHouse (OLAP)
+    actor Client as Client / Cron
+    participant API as monitor-server
+    participant PG as PostgreSQL
+    participant Dispatch as Page dispatch queue
+    participant Extractor as Page extractor
+    participant Eval as Evaluation queue
+    participant Worker as monitor-evaluations
+    participant Storage as Storage (S3)
+    participant Stream as Redis Stream
+    participant Consumer as EvaluationConsumer (monitor-server)
+    participant CH as ClickHouse
 
-    %% 1. Synchronous Transactional Boundary
-    rect
-    Note over Client, PG: 1. Synchronous Transactional Boundary (ACID)
-    Client->>Controller: POST /evaluations (payload)
-    activate Controller
-    Controller->>Service: evaluateWebsite(dto,securityContext)
-    activate Service
+    %% 1. Trigger: no evaluation is created here
+    Client->>API: POST /evaluations (triggerType, targetIds)
+    API->>API: Check permissions (OpenFGA)
 
-    Service->>PG: Begin Transaction 
-    Service->>EvalRepo: createEvaluations(websiteId, SecurityContext)
-    EvalRepo->>PG: INSERT INTO evaluations (status = PENDING, metadata, ...)
-    
-    Service->>OutboxSvc: publish('PROCESS_CREATE_EVALUATIONS', payload, txContext)
-    OutboxSvc->>PG: INSERT INTO outbox_messages (PENDING)
-    
-    Service->>PG: Commit Transaction
-    Service-->>Controller: Evaluations Created
-    deactivate Service
-    Controller-->>Client: 201 Created (Evaluations[])
-    deactivate Controller
-    end
-
-    %% 2. Reliable Dispatch to BullMQ
-    rect 
-    Note over PG, Worker: 2. Reliable Dispatch (Deduplicated via Deterministic jobId)
-    Relay->>PG: Poll unprocessed records (FOR UPDATE SKIP LOCKED)
-    Relay->>BullMQ: Add job (jobId = outboxId, payload)
-    BullMQ-->>Relay: Enqueued ACK
-    Relay->>OutboxSvc: markAsDispatched(outboxId)
-    OutboxSvc->>PG: UPDATE outbox_messages SET status = DISPATCHED
-    BullMQ->>Worker: Consume Job
-    end
-
-    %% 3. Artifact Generation & Stream Buffering
-    rect 
-    Note over Worker, Stream: 3. Artifact Persistence & Buffer to Redis Stream
-    activate Worker
-
-    Note over Worker, Storage: Process Audit / Generate Report Files
-    Worker->>Storage: Put artifact report (idempotent overwrite)
-    Storage-->>Worker: Acknowledge (URI / Path)
-
-    Worker->>PG: UPDATE evaluations SET status = COMPLETED, artifact_uri = :uri WHERE id = :id
-    PG-->>Worker: Updated
-
-    Note over Worker, Stream: Append Metrics Row to Stream
-    Worker->>Stream: XADD stream:evaluations:created (evaluationId, metricsPayload)
-    Stream-->>Worker: Entry ID
-
-    Worker-->>BullMQ: Complete Job (ACK)
-    deactivate Worker
-    end
-
-    %% 4. Asynchronous ClickHouse Micro-Batching
-    rect 
-    Note over Stream, BatchWorker: 4. Batch Sealing (Threshold: N items OR Timeout)
-    activate BatchWorker
-    loop Check Periodic Trigger
-        BatchWorker->>Stream: XLEN stream:evaluations:created
-        Stream-->>BatchWorker: Current pending count
-        
-        alt Condition Met: Count >= 500 OR Timeout >= 20m
-            BatchWorker->>Stream: XREADGROUP ... COUNT 500 STREAMS stream:evaluations:created >
-            Stream-->>BatchWorker: Raw entries with metrics (up to 500)
-            
-            Note over Stream, BatchWorker: Generate idempotentKey = hash(first_id + "_" + last_id + "_" + count)
-            BatchWorker->>Stream: XADD stream:evaluations:createdBucket (idempotentKey, batchRecords)
-            Stream-->>BatchWorker: Entry ID
-            BatchWorker->>Stream: XACK stream:evaluations:created (Ack read IDs)
-        else Condition Not Met
-            Note over Stream, BatchWorker: Standby / wait until threshold or timeout is reached
+    alt PAGE trigger
+        API->>PG: Read active pages of the context that are free
+        API->>Eval: One job per page
+        API->>PG: page_status = QUEUED, unless a worker already started
+    else WEBSITE, TAG, INSTITUTION, DIRECTORY or GLOBAL
+        API->>Dispatch: One job per website
+        Dispatch->>Extractor: Consume (concurrency 1)
+        loop Chunks of 500 active pages
+            Extractor->>Eval: One job per page
+            Extractor->>PG: page_status = QUEUED, unless a worker already started
         end
-    end
-    deactivate BatchWorker
+        Note over Extractor,Eval: Waits while the evaluation queue is full (AMS 2000, Monitor 1000)
     end
 
-    %% 5. Ingestion of Deterministic Buckets into ClickHouse
-    rect
-    Note over Stream, CH: 5. Ingestion of Deterministic Buckets into ClickHouse
-    activate IngestionWorker
-    
-    loop Check Pending Buckets
-        IngestionWorker->>Stream: XLEN stream:evaluations:createdBucket
-        Stream-->>IngestionWorker: Current bucket count
-        
-        alt Buckets Available (XLEN >= 1)
-            IngestionWorker->>Stream: XREADGROUP ... COUNT 1 STREAMS stream:evaluations:createdBucket >
-            Stream-->>IngestionWorker: Sealed bucket (idempotentKey, batchRecords)
-            
-            Note over IngestionWorker, CH: Native Deduplication via Token
-            IngestionWorker->>CH: Batch INSERT INTO evaluations_metrics SETTINGS insert_deduplication_token = :idempotentKey VALUES (:batchRecords)
-            CH-->>IngestionWorker: Acknowledge (Single compact part written / deduplicated)
-            
-            IngestionWorker->>Stream: XACK stream:evaluations:createdBucket (Ack processed bucket ID)
-            Stream-->>IngestionWorker: Ack confirmed
-        else No Buckets Available (XLEN == 0)
-            Note over IngestionWorker: Standby / wait for next poll cycle
-        end
+    %% 2. Processing
+    Eval->>Worker: Consume
+    Worker->>PG: Take the page: page_status = RUNNING, started_at
+    Note over Worker,PG: One atomic update. A page taken less than 5 minutes ago ends the job at once
+    Worker->>Worker: Evaluate the URL (QualWeb) and parse
+    Worker->>PG: Create or reuse the evaluation and its context
+    Worker->>Storage: Save HTML, nodes and conformance
+    Worker->>PG: Complete the evaluation, page_status = EVALUATED
+    opt AMS only (private and quarterly queues)
+        Worker->>Stream: XADD analytics:evaluation:buffer (idempotent)
+        Consumer->>Stream: XREADGROUP
+        Consumer->>CH: Batch insert into evaluations_temp
+        Consumer->>Stream: XACK and XDEL
     end
-    
-    deactivate IngestionWorker
+
+    %% 3. Failure
+    opt Last attempt fails
+        Worker->>PG: Roll back using the journal kept in the job
+        Worker->>Eval: Send to the dead letter queue
+        Worker->>PG: page_status = FAILED
     end
+
+    Note over API,Client: SSE events come from queue listeners on the public and private queues
+    Note over API,Eval: External evaluation upload exists as an endpoint but is incomplete

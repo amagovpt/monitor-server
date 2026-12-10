@@ -5,7 +5,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { User } from '../../domains/identity/user/user.entity';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { jwtConstants } from './constants/constants';
+import { ConfigService } from '@nestjs/config';
 import { AppLoggerModule } from '../app-logger/app-logger.module';
 import { PassportModule } from '@nestjs/passport';
 import { RedisModule } from 'src/redis/redis.module';
@@ -16,9 +16,13 @@ import { RedisModule } from 'src/redis/redis.module';
     TypeOrmModule.forFeature([User]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     RedisModule,
-    JwtModule.register({
-      secret: jwtConstants.secret,
-      signOptions: { expiresIn: '1d' },
+    // Read from the configuration, which loads the env file: at import time it is not there yet
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.getOrThrow<string>('SECRET_KEY'),
+        signOptions: { expiresIn: '1d' },
+      }),
     }),
   ],
   exports: [AuthService],

@@ -1,40 +1,32 @@
-graph TD
-    subgraph Execution ["Execution Pipeline"]
-        Pending((PENDING))
-        Processing((PROCESSING))
-    end
+%% Two independent lifecycles: the page, in each context, and the evaluation itself
+stateDiagram-v2
+    state "Page status, one per context (page_contexts)" as Page {
+        [*] --> PENDING
+        PENDING --> QUEUED: dispatched
+        EVALUATED --> QUEUED: dispatched again
+        FAILED --> QUEUED: dispatched again
+        QUEUED --> RUNNING: worker takes the page
+        RUNNING --> EVALUATED: worker completes
+        RUNNING --> FAILED: last attempt fails or job stalls for good
+        RUNNING --> QUEUED: stuck for 5 minutes with no job, dispatched again
+    }
 
-    subgraph Governance ["Observatory & Compliance Lifecycle"]
-        Staged((STAGED))
-        Published((PUBLISHED))
-    end
+    state "Evaluation (evaluations)" as Evaluation {
+        [*] --> Kept: worker creates it
+        Kept --> Frozen: quarterly closure, latest AMS evaluation of its page
+        Kept --> Removed: user removes it
+        Kept --> Removed: quarterly closure, older AMS only evaluation
+        Frozen --> Removed: admin with a destruction challenge
+        Removed --> [*]
+    }
 
-    subgraph FaultHandling ["Error Recovery & Deadlock"]
-        Failed((FAILED))
-        Cancelled((CANCELLED))
-    end
+    note right of Page
+        QUEUED has no time limit: it is waiting for its queue.
+        RUNNING records started_at. Only one job gets the page.
+        Deleted and archived pages are never dispatched.
+    end note
 
-    Deleted([DELETED])
-
-    %% Pipeline Flow
-    Pending --> |Worker picks up job| Processing
-    Processing --> |Metrics consolidated| Staged
-
-    %% Retry & Failure Flow
-    Processing --> |Transient error| Failed
-    Failed --> |Retry attempt <= 3| Processing
-    Failed --> |Max retries reached| Deleted
-
-    %% Cancellation Flow
-    Processing --> |User abort| Cancelled
-    Cancelled --> |Immediate purge| Deleted
-
-    %% Active Governance Flow
-    Staged --> |Publish| Published
-    Published --> |"Unpublish<br/>(if unfrozen)"| Staged
-    Published --> |"Delete (if unfrozen)"| Deleted
-    Staged --> |Discard / Delete| Deleted
-
-    %% Quarterly Governance (Cron / Batch)
-    Published --> |"Freeze snapshot<br/>(quarter-end)"| Published
-    Staged -.-> |Quarter-end cleanup| Deleted
+    note right of Evaluation
+        There is no status column and no soft delete.
+        Frozen means frozen_at is set.
+    end note

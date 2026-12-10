@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ListenerModule } from './core/listener/listener.module';
 import { TelemetryModule } from './core/telemetry/telemetry.module';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AccessPolicyGuard } from './core/authorization/guards/access-policy.guard';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -18,7 +18,6 @@ import { MaxOffsetLimitConstraint } from './core/validators/max-limit-pag.valida
 import { ClickhouseModule } from './core/clickhouse/clickhouse.module';
 import { ThrottlerModule } from '@nestjs/throttler/dist/throttler.module';
 import { ConfigService } from '@nestjs/config';
-import { DbConstraintExceptionFilter } from './core/filters/db-unique-contraint.filter';
 import { EvaluationConsumerModule } from './core/consumer/consumer.module';
 @Module({
   imports: [
@@ -71,10 +70,6 @@ import { EvaluationConsumerModule } from './core/consumer/consumer.module';
       useClass: AccessPolicyGuard,
     },
     MaxOffsetLimitConstraint,
-    {
-      provide: APP_FILTER,
-      useClass: DbConstraintExceptionFilter,
-    },
   ],
 })
 export class AppModule {}

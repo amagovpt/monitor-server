@@ -1,13 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Page } from './page.entity';
 import { FilterMap, PaginationResponse, SortingMap } from 'src/common/repositories/base.repository';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
 import { ConfigService } from '@nestjs/config/dist/config.service';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { InjectRepository } from '@nestjs/typeorm/dist/common/typeorm.decorators';
-import { ContextEnum } from '../context/context.enum';
+import { ContextEnum, getContextIdByCode } from '../context/context.enum';
 import { SecurityContext } from 'src/core/authentication/interfaces/types';
-import { PageEvalDTO } from './dto/page-detailed.dto';
+import { PageWithEvaluationDTO } from './dto/response/page-with-evaluation.dto';
+import { PageDetailDTO } from './dto/response/page-detail.dto';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import type { PageFilter, PageSort, PagePagination, PageQueryRequest, PageRecord } from './types';
 import {
@@ -75,22 +76,64 @@ export class PageRepository extends ContextAwareRepository<
   };
 
   /**
+   * Filters with EXISTS instead of the base class join, which returns a page
+   * once per matching context when several contexts are requested.
+   */
+  protected override applyContextRules(
+    query: SelectQueryBuilder<Page>,
+    contexts: ContextEnum[] | undefined,
+    securityContext: SecurityContext,
+  ): void {
+    const contextId = securityContext?.user?.context?.id;
+    if (!contextId) {
+      throw new Error('User does not have an associated context');
+    }
+
+    const contextIds = contexts?.length
+      ? contexts.map((code) => getContextIdByCode(code))
+      : [contextId];
+
+    query.andWhere(
+      `EXISTS (
+        SELECT 1 FROM page_contexts pc
+        WHERE pc.page_id = ${this.alias}.id
+          AND pc.context_id IN (:...contextIds)
+      )`,
+      { contextIds },
+    );
+  }
+
+  /**
+   * The evaluations of the page that count: only those of the contexts whose pages are asked
+   * for, so that Monitor never gets the evaluations of the AMS.
+   *
+   * Needs the parameter `contextIds`.
+   */
+  private latestEvaluationFromSql(): string {
+    return `FROM evaluations e
+      WHERE e.page_id = ${this.alias}.id
+        AND EXISTS (
+          SELECT 1 FROM evaluation_contexts ec
+          WHERE ec.evaluation_id = e.id AND ec.context_id IN (:...contextIds)
+        )
+      ORDER BY e.created_at DESC
+      LIMIT 1`;
+  }
+
+  /**
    * Scalar subquery returning the score of the page's most recent evaluation.
    * Returns NULL when the page has never been evaluated.
    */
   protected latestEvaluationScoreSql(): string {
     return `(
       SELECT e.score
-      FROM evaluations e
-      WHERE e.page_id = ${this.alias}.id
-      ORDER BY e.created_at DESC
-      LIMIT 1
+      ${this.latestEvaluationFromSql()}
     )`;
   }
 
   async findManyWithLastEvalScore(
     queryArgs: PageQueryRequest,
-  ): Promise<PaginationResponse<PageEvalDTO>> {
+  ): Promise<PaginationResponse<PageWithEvaluationDTO>> {
     const { filters, sortings, pagination } = queryArgs;
     const connection = this.getOrmRepository().manager.connection;
 
@@ -117,9 +160,12 @@ export class PageRepository extends ContextAwareRepository<
       `${this.alias}.website_id AS "websiteId"`,
       `${this.alias}.created_at AS "createdAt"`,
       `${this.alias}.updated_at AS "updatedAt"`,
-      ...(queryArgs.securityContext.user.context.id === 1
-        ? [`${this.alias}.is_in_observatory AS "isInObservatory"`]
-        : []),
+      `${this.alias}.is_in_observatory AS "isInObservatory"`,
+      `${this.alias}.created_by_id AS "createdById"`,
+      `${this.alias}.updated_by_id AS "updatedById"`,
+      `${this.alias}.deleted_at AS "deletedAt"`,
+      `${this.alias}.deleted_by_id AS "deletedById"`,
+      `${this.alias}.archived_at AS "archivedAt"`,
       `(
       SELECT json_build_object(
         'id', e.id,
@@ -130,10 +176,7 @@ export class PageRepository extends ContextAwareRepository<
         'AAA', e."AAA",
         'tagCount', e.tag_count
       )
-      FROM evaluations e
-      WHERE e.page_id = ${this.alias}.id
-      ORDER BY e.created_at DESC
-      LIMIT 1
+      ${this.latestEvaluationFromSql()}
     ) AS evaluation`,
     ]);
 
@@ -161,12 +204,26 @@ export class PageRepository extends ContextAwareRepository<
     websiteId: number,
     pageId: number,
     securityContext: SecurityContext,
-  ): Promise<Page | null> {
+  ): Promise<PageDetailDTO | null> {
     const contextId = securityContext.user.context.id ?? null;
     if (contextId === null) return null;
 
     const query = this.getOrmRepository().createQueryBuilder(this.alias);
     query
+      .select([
+        `${this.alias}.id AS id`,
+        `${this.alias}.url AS url`,
+        `${this.alias}.website_id AS "websiteId"`,
+        `${this.alias}.is_in_observatory AS "isInObservatory"`,
+        `${this.alias}.created_at AS "createdAt"`,
+        `${this.alias}.updated_at AS "updatedAt"`,
+        `${this.alias}.created_by_id AS "createdById"`,
+        `${this.alias}.updated_by_id AS "updatedById"`,
+        `${this.alias}.deleted_at AS "deletedAt"`,
+        `${this.alias}.deleted_by_id AS "deletedById"`,
+        `${this.alias}.archived_at AS "archivedAt"`,
+        `${this.latestEvaluationScoreSql()}::float AS "score"`,
+      ])
       .where(`${this.alias}.id = :pageId`, { pageId })
       .andWhere(`${this.alias}.website_id = :websiteId`, { websiteId })
       .andWhere(`${this.alias}.deleted_at IS NULL`)
@@ -175,11 +232,23 @@ export class PageRepository extends ContextAwareRepository<
         SELECT page_id
         FROM page_contexts
         WHERE context_id = :contextId
-        )
       )`,
         { contextId },
-      );
-    return await query.getOne();
+      )
+      .setParameter('contextIds', [contextId]);
+    return (await query.getRawOne<PageDetailDTO>()) ?? null;
+  }
+
+  /** Returns the subset of the given page IDs that belong to the website. */
+  async filterIdsByWebsite(websiteId: number, pageIds: number[]): Promise<number[]> {
+    if (!pageIds.length) return [];
+
+    const rows: { id: number }[] = await this.dataSource.query(
+      `SELECT id FROM pages WHERE website_id = $1::int AND id = ANY($2::int[])`,
+      [websiteId, pageIds],
+    );
+
+    return rows.map((r) => r.id);
   }
 
   async upsertPages(
@@ -213,6 +282,7 @@ export class PageRepository extends ContextAwareRepository<
         ON CONFLICT (website_id, url_hash) DO UPDATE
         SET 
           deleted_at = NULL,
+          deleted_by_id = NULL,
           updated_by_id = EXCLUDED.updated_by_id,
           updated_at = CURRENT_TIMESTAMP
         RETURNING id
@@ -330,20 +400,28 @@ export class PageRepository extends ContextAwareRepository<
     website: number,
     pageId: number,
     securityContext: SecurityContext,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const query = `
       UPDATE pages
         SET is_in_observatory = NOT is_in_observatory,
             updated_by_id = $2::int,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = $1::int
-          AND website_id = $3::int  
+          AND website_id = $3::int
+          AND deleted_at IS NULL
           AND EXISTS (
-              SELECT 1 
-              FROM page_contexts_ams 
-              WHERE page_id = $1::int 
-          );
+              SELECT 1
+              FROM page_contexts_ams
+              WHERE page_id = $1::int
+          )
+        RETURNING id;
     `;
-    await this.dataSource.query(query, [pageId, securityContext.user.id ?? null, website]);
+    // Postgres gives [rows, rowCount] for an UPDATE
+    const [updated] = await this.dataSource.query(query, [
+      pageId,
+      securityContext.user.id ?? null,
+      website,
+    ]);
+    return updated.length > 0;
   }
 }

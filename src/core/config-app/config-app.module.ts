@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import Joi from 'joi';
+import { quarterlyConfigSchema } from './quarterly.config';
 
 @Module({
   imports: [
@@ -21,7 +22,7 @@ import Joi from 'joi';
         BULL_BOARD_ROUTE: Joi.string().default('/admin/queues'),
 
         DB_HOST: Joi.string().required(),
-        DB_PORT: Joi.number().default(3306),
+        DB_PORT: Joi.number().default(5432),
         DB_USERNAME: Joi.string().required(),
         DB_PASSWORD: Joi.string().required(),
 
@@ -31,6 +32,15 @@ import Joi from 'joi';
         FGA_API_URL: Joi.string().required(),
         FGA_STORE_ID: Joi.string().required(),
         FGA_MODEL_ID: Joi.string().required(),
+
+        AWS_REGION: Joi.string().required(),
+
+        // Declared so that they arrive as numbers and booleans, not as text
+        RATE_LIMIT_ENABLED: Joi.boolean().empty('').default(false),
+        RATE_LIMIT_TTL: Joi.number().integer().min(1000).empty('').default(60000),
+        RATE_LIMIT_LIMIT: Joi.number().integer().min(1).empty('').default(100),
+
+        ...quarterlyConfigSchema,
       }),
     }),
   ],

@@ -1,11 +1,10 @@
-import { Module } from "@nestjs/common";
-import { DirectoryModule } from "./directory/directory.module";
-import { PageModule } from "./page/page.module";
-import { UserModule } from "../identity/user/user.module";
-import { WebsiteModule } from "./website/website.module";
-import { TagModule } from "./tag/tag.module";
-import { ContextModule } from "./context/context.module";
-import { InstitutionModule } from "./institution/institution.module";
+import { Module } from '@nestjs/common';
+import { DirectoryModule } from './directory/directory.module';
+import { PageModule } from './page/page.module';
+import { WebsiteModule } from './website/website.module';
+import { TagModule } from './tag/tag.module';
+import { ContextModule } from './context/context.module';
+import { InstitutionModule } from './institution/institution.module';
 @Module({
   imports: [
     ContextModule,
@@ -13,7 +12,7 @@ import { InstitutionModule } from "./institution/institution.module";
     PageModule,
     WebsiteModule,
     TagModule,
-    InstitutionModule,    
+    InstitutionModule,
   ],
   exports: [
     ContextModule,

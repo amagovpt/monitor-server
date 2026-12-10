@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { TeamWebsitesService } from './team-websites.service';
 import { TeamWebsites } from './team-websites.entity';
 import { OutboxService } from 'src/core/outbox/outbox.service';
@@ -10,6 +10,13 @@ import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
 import { Team } from 'src/domains/identity/team/team.entity';
 import { Website } from 'src/domains/inventory/website/website.entity';
+import {
+  attachWebsitesToMonitorContext,
+  detachOrphanWebsitesFromMonitorContext,
+} from '../website-monitor-context.sync';
+
+// Keeps the MONITOR context in step with the assignments, with queries of its own
+jest.mock('../website-monitor-context.sync');
 
 describe('TeamWebsitesService', () => {
   let service: TeamWebsitesService;
@@ -54,8 +61,13 @@ describe('TeamWebsitesService', () => {
     } as unknown as EntityManager;
 
     // Mock the OutboxService
+    const putInOutbox = jest.fn().mockResolvedValue(undefined);
     const mockOutboxService = {
-      putInOutbox: jest.fn().mockResolvedValue(undefined),
+      putInOutbox,
+      // The same events in one write: forwarded, so that each is checked the same way
+      putManyInOutbox: jest.fn(async (manager: EntityManager, events: unknown[]) => {
+        for (const event of events) await putInOutbox(manager, event);
+      }),
     };
 
     // Mock the Repository
@@ -96,7 +108,7 @@ describe('TeamWebsitesService', () => {
         await service.updateTeamWebsites(teamId, toAdd, toRemove);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In(toAdd) },
+          where: { id: In(toAdd), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.find).toHaveBeenCalledWith({
@@ -152,6 +164,17 @@ describe('TeamWebsitesService', () => {
             websiteIds: [2, 3],
           },
         });
+      });
+
+      it('should keep the MONITOR context in step with what was added and removed', async () => {
+        mockTeamWebsitesRepo.find
+          .mockResolvedValueOnce([{ websiteId: 2, teamId: 1 }])
+          .mockResolvedValueOnce([]);
+
+        await service.updateTeamWebsites(1, [5], [2]);
+
+        expect(attachWebsitesToMonitorContext).toHaveBeenCalledWith(mockManager, [5]);
+        expect(detachOrphanWebsitesFromMonitorContext).toHaveBeenCalledWith(mockManager, [2]);
       });
 
       it('should add and remove websites in the same call', async () => {
@@ -255,7 +278,7 @@ describe('TeamWebsitesService', () => {
         await service.updateTeamWebsites(teamId, toAdd, toRemove);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.find).toHaveBeenCalledWith({
@@ -364,7 +387,7 @@ describe('TeamWebsitesService', () => {
 
         // 3 is in both lists, so it is dropped from both: only 2 and 4 are added
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 4]) },
+          where: { id: In([2, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockTeamWebsitesRepo.save).toHaveBeenCalledWith([

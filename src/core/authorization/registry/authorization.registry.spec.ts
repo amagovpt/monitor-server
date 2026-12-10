@@ -273,4 +273,27 @@ describe('AuthorizationRegistry (Integration Tests - OpenFga)', () => {
       expect(canViewAfterRemoval).toBe(false);
     });
   });
+
+  // The outbox may send a message again
+  describe('Repeated messages', () => {
+    const team = {
+      resourceType: FGA_RESOURCE.TEAM,
+      resourceId: 900,
+      userIds: [901],
+      websiteIds: [902],
+    };
+
+    it.each([
+      AUTHORIZATION_ACTION.TEAM_CREATE,
+      AUTHORIZATION_ACTION.TEAM_ADD_MEMBER,
+      AUTHORIZATION_ACTION.TEAM_ADD_WEBSITE,
+      AUTHORIZATION_ACTION.TEAM_REMOVE_MEMBER,
+      AUTHORIZATION_ACTION.TEAM_REMOVE_WEBSITE,
+      AUTHORIZATION_ACTION.TEAM_DELETE,
+    ])('accepts %s twice', async (action) => {
+      await registry.execute(action, team as never);
+
+      await expect(registry.execute(action, team as never)).resolves.toBeUndefined();
+    });
+  });
 });

@@ -109,7 +109,7 @@ describe('EntityCacheInterceptor - Exhaustive Controller Parameter Matrix', () =
     jest.clearAllMocks();
   });
 
-  function createMockContext(handler: Function, req: Partial<any>): any {
+  function createMockContext(handler: (...args: never[]) => unknown, req: Partial<any>): any {
     return {
       getHandler: () => handler,
       switchToHttp: () => ({

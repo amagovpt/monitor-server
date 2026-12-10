@@ -353,6 +353,8 @@ rules:
       ValidationPipe neither validates nor whitelists the field.
     paths:
       exclude:
+        # Output only: ValidationPipe never sees these
+        - '**/*-response.dto.ts'
         - '**/*.spec.ts'
         - '**/*.e2e-spec.ts'
         - '**/*.response.dto.ts'
@@ -480,12 +482,29 @@ rules:
       exclude:
         - '**/*.spec.ts'
         - '**/*.e2e-spec.ts'
-    pattern-either:
-      - pattern: $DB.query(`...${$VAR}...`, ...)
-      - pattern: |
-          $DB.query({ ..., query: `...${$VAR}...`, ... })
-      - pattern: |
-          $DB.command({ ..., query: `...${$VAR}...`, ... })
+    # Taint mode: only values that enter through a function parameter are reported.
+    # Constants, class fields (this.alias) and fragments written in the code are not.
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $F(..., $P, ...) { ... }
+              - pattern-inside: |
+                  (..., $P, ...) => $BODY
+          - focus-metavariable: $P
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query(`...${$VAR}...`, ...)
+              - pattern: |
+                  $DB.query({ ..., query: `...${$VAR}...`, ... })
+              - pattern: |
+                  $DB.command({ ..., query: `...${$VAR}...`, ... })
+              - pattern: $DB.where(`...${$VAR}...`, ...)
+              - pattern: $DB.andWhere(`...${$VAR}...`, ...)
+              - pattern: $DB.orWhere(`...${$VAR}...`, ...)
+          - focus-metavariable: $VAR
 
   # ---------------------------------------------------------------------------
   # 11. BullMQ workers: job.data must be validated at runtime

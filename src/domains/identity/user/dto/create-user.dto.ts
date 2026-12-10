@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsNotEmpty,
@@ -14,6 +15,7 @@ import { PermissionLevel } from '../user.entity';
 export class CreateUserDto {
   @IsString({ message: 'Username must be a string.' })
   @IsNotEmpty({ message: 'Username is required.' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   username: string;
 
   @IsString({ message: 'Role must be a string.' })

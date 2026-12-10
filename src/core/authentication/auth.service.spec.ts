@@ -1,3 +1,4 @@
+import { FindOperator } from 'typeorm';
 import * as crypto from 'crypto';
 import axios from 'axios';
 import { InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
@@ -92,7 +93,9 @@ describe('AuthService (unit, mocked collaborators)', () => {
       await service.verifyUserCredentials('alice', 'pw');
 
       const args = userRepository.findOne.mock.calls[0][0];
-      expect(args.where).toEqual({ username: 'alice' });
+      // Raw operators get random parameter names, so only the parameter values are comparable
+      const { username } = args.where as { username: FindOperator<string> };
+      expect(Object.values(username.objectLiteralParameters!)).toEqual(['alice']);
       expect(args.relations).toContain('role');
       expect(args.select).toEqual(
         expect.arrayContaining(['id', 'username', 'password', 'uniqueHash']),

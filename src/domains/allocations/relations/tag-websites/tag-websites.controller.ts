@@ -13,7 +13,7 @@ import { UpdateWebsiteTagsDto } from './dtos/tag-website-update.dto';
 import { RoleSlug, AuthenticatedUser } from 'src/core/authentication/interfaces/types';
 import { CurrentUser } from 'src/core/authorization/decorators/current-user.decorator';
 import { TagWebsitesDocs } from './tag-website.swagger';
-import { AMS_ROLE_EDITOR } from 'src/core/authorization/policies/role.policies';
+import { AMS_ROLE_EDITOR, AMS_ROLE_VIEWER } from 'src/core/authorization/policies/role.policies';
 import { TagWebsitesResponseDTO } from './dtos/tag-websites-response.dto';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
 
@@ -27,11 +27,7 @@ export class TagWebsitesController {
   @HttpCode(HttpStatus.OK)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_view_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_VIEWER,
   })
   async getWebsiteTags(
     @Param('websiteId', ParseIntPipe) websiteId: number,

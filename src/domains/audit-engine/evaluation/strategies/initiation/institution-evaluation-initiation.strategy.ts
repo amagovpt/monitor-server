@@ -4,8 +4,8 @@ import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
 import { SecurityContext } from '@core/authentication/interfaces/types';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -43,7 +43,9 @@ export class InstitutionEvaluationInitiationStrategy implements EvaluationInitia
     const contextId = securityContext.user.context.id;
 
     const websites = await this.dataSource.query<Array<{ id: number }>>(
-      'SELECT id FROM websites WHERE institution_id IN (' + targetIds.join(',') + ')',
+      'SELECT id FROM websites WHERE deleted_at IS NULL AND institution_id IN (' +
+        targetIds.join(',') +
+        ')',
     );
 
     const bulkJobs = websites.map((website) => ({
@@ -56,7 +58,7 @@ export class InstitutionEvaluationInitiationStrategy implements EvaluationInitia
       opts: {
         jobId: `ctx-${contextId}-website-${website.id}`,
         removeOnComplete: true,
-        removeOnFail: { age: 3600 },
+        removeOnFail: true,
         attempts: 3,
         backoff: {
           type: 'exponential',

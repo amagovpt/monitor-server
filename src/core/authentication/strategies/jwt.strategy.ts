@@ -1,10 +1,11 @@
-import { ExtractJwt, Strategy } from 'passport-jwt';
+import { Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
 import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { jwtConstants } from '../constants/constants';
+import { ConfigService } from '@nestjs/config';
 import { AuthService, JWTTokenPayload } from '../auth.service';
 import { AuthenticatedUser, RoleSlug, RoleSlugMap } from '../interfaces/types';
 import { Request } from 'express';
+import { extractBearerToken } from '../decorators/bearer-token.decorator';
 import {
   ContextEnum,
   ContextMap,
@@ -13,11 +14,14 @@ import {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private readonly authService: AuthService) {
+  constructor(
+    private readonly authService: AuthService,
+    configService: ConfigService,
+  ) {
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: extractBearerToken,
       ignoreExpiration: false,
-      secretOrKey: jwtConstants.secret,
+      secretOrKey: configService.getOrThrow<string>('SECRET_KEY'),
       passReqToCallback: true,
     });
   }
@@ -25,7 +29,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   async validate(req: Request, payload: JWTTokenPayload): Promise<AuthenticatedUser> {
     const valid = await this.authService.verifyUserPayload(payload);
 
-    const rawToken = req.headers['authorization']?.split(' ')[1];
+    const rawToken = extractBearerToken(req);
     if (!rawToken) {
       throw new UnauthorizedException('No token provided');
     }

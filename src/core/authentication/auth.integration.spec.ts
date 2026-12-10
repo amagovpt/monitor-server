@@ -21,7 +21,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { AuthService } from 'src/core/authentication/auth.service';
 import { JwtStrategy } from 'src/core/authentication/strategies/jwt.strategy';
-import { jwtConstants, NAME_CONVERTER } from 'src/core/authentication/constants/constants';
+import { NAME_CONVERTER } from 'src/core/authentication/constants/constants';
 import { RoleSlug, RoleSlugMap } from 'src/core/authentication/interfaces/types';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
@@ -38,6 +38,8 @@ jest.mock('src/common/security', () => ({
 }));
 
 // ---------------------------------------------------------------------------
+const SECRET = 'integration-test-secret';
+
 // Probe endpoint protected by the real JwtStrategy (HTTP side of the integration)
 // ---------------------------------------------------------------------------
 @Controller('probe')
@@ -69,10 +71,13 @@ describe('Auth integration: AuthService + JwtStrategy (Postgres + Redis)', () =>
   let monitorRole: Role;
 
   // JWTs signed with the app secret but with full control over the claims
-  const plainJwt = new JwtService({ secret: jwtConstants.secret });
+  const plainJwt = new JwtService({ secret: SECRET });
 
   const config: Record<string, string | undefined> = {};
-  const configService = { get: jest.fn((key: string) => config[key]) };
+  const configService = {
+    get: jest.fn((key: string) => config[key]),
+    getOrThrow: jest.fn(() => SECRET),
+  };
   const fga = { getAuthorizationLevel: jest.fn() };
   const logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn(), debug: jest.fn() };
 
@@ -198,7 +203,7 @@ describe('Auth integration: AuthService + JwtStrategy (Postgres + Redis)', () =>
     moduleRef = await Test.createTestingModule({
       imports: [
         PassportModule,
-        JwtModule.register({ secret: jwtConstants.secret, signOptions: { expiresIn: '1h' } }),
+        JwtModule.register({ secret: SECRET, signOptions: { expiresIn: '1h' } }),
       ],
       controllers: [ProbeController],
       providers: [

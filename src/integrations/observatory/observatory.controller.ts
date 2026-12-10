@@ -3,6 +3,12 @@ import { ObservatoryService } from './observatory.service';
 import { ObservatoryDocs } from './observatory.swagger';
 import { Public } from 'src/core/authorization/decorators/public.decorator';
 import { CacheableBy } from 'src/core/cache/decorator/cache-resource.decorator';
+import {
+  DirectoriesStats,
+  WebsiteAuditReport,
+  WebsiteRankingDetailed,
+} from 'src/domains/analytics/types';
+import { GlobalStatistics, WebsiteSearchResult } from './observatory.types';
 
 ObservatoryDocs.controller();
 @Public({ reason: 'Observatory exposes public aggregated accessibility statistics' })
@@ -17,7 +23,7 @@ export class ObservatoryController {
     ttl: 60,
   })
   @HttpCode(200)
-  async getGlobalMetrics(): Promise<any> {
+  async getGlobalMetrics(): Promise<GlobalStatistics> {
     const data = await this.observatoryService.getGlobalMetrics();
     return data;
   }
@@ -29,7 +35,7 @@ export class ObservatoryController {
     ttl: 60,
   })
   @HttpCode(200)
-  async getDirectoriesRanks(): Promise<any> {
+  async getDirectoriesRanks(): Promise<DirectoriesStats> {
     const data = await this.observatoryService.getDirectoriesStatistics();
     return data;
   }
@@ -43,7 +49,9 @@ export class ObservatoryController {
     ttl: 60,
   })
   @HttpCode(200)
-  async getDirectoryWebsites(@Param('id', ParseIntPipe) id: number): Promise<any> {
+  async getDirectoryWebsites(
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<WebsiteRankingDetailed[]> {
     const data = await this.observatoryService.getDirectoryWebsites(id);
     return data;
   }
@@ -57,7 +65,7 @@ export class ObservatoryController {
     ttl: 60,
   })
   @HttpCode(200)
-  async getDirectoryStatistics(@Param('id', ParseIntPipe) id: number): Promise<any> {
+  async getDirectoryStatistics(@Param('id', ParseIntPipe) id: number): Promise<DirectoriesStats> {
     const data = await this.observatoryService.getDirectoryStatistics(id);
     return data;
   }
@@ -65,7 +73,7 @@ export class ObservatoryController {
   @ObservatoryDocs.searchWebsites()
   @Get('websites/search')
   @HttpCode(200)
-  async searchWebsites(@Query('query') query: string): Promise<any> {
+  async searchWebsites(@Query('query') query: string): Promise<WebsiteSearchResult[]> {
     const data = await this.observatoryService.searchWebsites(query);
     return data;
   }
@@ -79,7 +87,7 @@ export class ObservatoryController {
     ttl: 60,
   })
   @HttpCode(200)
-  async getWebsiteMetrics(@Param('id', ParseIntPipe) id: number): Promise<any> {
+  async getWebsiteMetrics(@Param('id', ParseIntPipe) id: number): Promise<WebsiteAuditReport> {
     const data = await this.observatoryService.getWebsiteMetrics(id);
     return data;
   }

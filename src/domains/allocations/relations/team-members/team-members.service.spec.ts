@@ -98,6 +98,9 @@ describe('TeamMembersService', () => {
         expect(mockUserRepo.find).toHaveBeenCalledWith({
           where: { id: In(toAdd) },
           select: ['id'],
+          order: { id: 'ASC' },
+          lock: { mode: 'pessimistic_read' },
+          loadEagerRelations: false,
         });
         expect(mockTeamMembersRepo.find).toHaveBeenCalledWith({
           where: { teamId, userId: In(toAdd) },
@@ -237,6 +240,9 @@ describe('TeamMembersService', () => {
         expect(mockUserRepo.find).toHaveBeenCalledWith({
           where: { id: In([2, 3, 4]) },
           select: ['id'],
+          order: { id: 'ASC' },
+          lock: { mode: 'pessimistic_read' },
+          loadEagerRelations: false,
         });
         expect(mockTeamMembersRepo.find).toHaveBeenCalledWith({
           where: { teamId, userId: In([2, 3, 4]) },

@@ -15,6 +15,7 @@ import {
   CrawlerCompleted,
   CrawlerDrained,
 } from '../types/events';
+import { CrawlerJobSchema } from './job.schemas';
 
 @Processor(QUEUE_NAMES.CRAWL_PRIVATE, {
   concurrency: 1,
@@ -37,6 +38,13 @@ export class CrawlPrivateWorker extends WorkerHost {
     if (!job?.data) {
       throw new Error(`Job ${job?.id} processado sem payload de dados (job.data é undefined).`);
     }
+
+    CrawlerJobSchema.parse(job.data);
+
+    await this.crawlerWebsiteRepository.update(
+      { id: job.data.crawlerId },
+      { status: CrawlerStatus.PROCESSING, startedAt: new Date() },
+    );
 
     await this.crawlWebsiteHandler.execute({
       id: job.data.crawlerId,
@@ -97,26 +105,26 @@ export class CrawlPrivateWorker extends WorkerHost {
       return;
     }
 
-    const maxAttempts = job.opts.attempts || 3;
-
-    if (job.attemptsMade < maxAttempts) {
+    // Only set when the queue will not run the job again. Counting attempts is not enough:
+    // a job that stalls too often is failed before using them all.
+    if (!job.finishedOn) {
       this.logger.warn(
-        `Job ${job.id} falhou na tentativa ${job.attemptsMade}/${maxAttempts}. A aguardar retry automático...`,
+        `Job ${job.id} falhou na tentativa ${job.attemptsMade}. A aguardar retry automático...`,
       );
       return;
     }
 
     try {
+      await this.crawlerWebsiteRepository.update(
+        { id: job.data.crawlerId },
+        { status: CrawlerStatus.FAILED },
+      );
+
       await this.dlqQueue.add('failed-job', {
         ...job.data,
         lastError: error.message,
         failedAt: new Date().toISOString(),
       });
-
-      await this.crawlerWebsiteRepository.update(
-        { id: job.data.crawlerId },
-        { status: CrawlerStatus.FAILED },
-      );
 
       const { websiteId, baseUrl, userId, crawlerId } = job.data;
 

@@ -7,7 +7,8 @@ export default tseslint.config(
   {
     rules: {
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
-      '@typescript-eslint/no-explicit-any': 'error',
+      // Warning while the existing uses are typed module by module
+      '@typescript-eslint/no-explicit-any': 'warn',
       'no-console': 'warn',
     },
   },

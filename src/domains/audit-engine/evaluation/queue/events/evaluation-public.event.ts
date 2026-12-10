@@ -9,7 +9,7 @@ import {
   EvaluationProgress,
   EvaluationCompleted,
 } from './types';
-import { EvaluationDTO } from '../../dto/evaluation.dto';
+import { EvaluationDTO } from '../../dto/response/evaluation.dto';
 
 @QueueEventsListener(QUEUE_NAMES.EVAL_PUBLIC)
 export class EvaluationPublicEventsListener extends QueueEventsHost {
@@ -38,12 +38,7 @@ export class EvaluationPublicEventsListener extends QueueEventsHost {
       previousState: job.prev,
     };
 
-    await Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'evaluation:started', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('evaluation:started', event, 'MONITOR'),
-    ]);
+    if (userId) await this.SsePublisherService.notifyUser(userId, 'evaluation:started', event);
   }
 
   @OnQueueEvent('progress')
@@ -62,12 +57,7 @@ export class EvaluationPublicEventsListener extends QueueEventsHost {
       progress: job.data,
     };
 
-    await Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'evaluation:progress', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('evaluation:progress', event, 'MONITOR'),
-    ]);
+    if (userId) await this.SsePublisherService.notifyUser(userId, 'evaluation:progress', event);
   }
 
   @OnQueueEvent('completed')
@@ -81,11 +71,6 @@ export class EvaluationPublicEventsListener extends QueueEventsHost {
       event: 'evaluation:completed',
       evaluation: job.returnvalue,
     };
-    await Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'evaluation:completed', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('evaluation:completed', event, 'MONITOR'),
-    ]);
+    if (userId) await this.SsePublisherService.notifyUser(userId, 'evaluation:completed', event);
   }
 }

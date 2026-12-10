@@ -5,6 +5,7 @@ import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { SsePublisherService } from '@core/sse/sse-publisher.service';
 import { EvaluationFailed } from '../events/types';
 import { EvaluationDlqJobPayload } from './evaluation-dlq.types';
+import { EvaluationDlqJobSchema } from './job.schemas';
 
 @Processor(QUEUE_NAMES.EVAL_PUBLIC_DLQ)
 export class EvaluationPublicDlqProcessor extends WorkerHost {
@@ -15,7 +16,13 @@ export class EvaluationPublicDlqProcessor extends WorkerHost {
   }
 
   async process(job: Job<EvaluationDlqJobPayload>): Promise<void> {
-    const original = job.data?.data;
+    const parsed = EvaluationDlqJobSchema.safeParse(job.data);
+    if (!parsed.success) {
+      this.logger.warn(`DLQ job ${job.id} has an invalid payload, skipping failed event`);
+      return;
+    }
+
+    const original = job.data.data;
 
     if (!original) {
       this.logger.warn(`DLQ job ${job.id} has no original job data, skipping failed event`);
@@ -33,11 +40,6 @@ export class EvaluationPublicDlqProcessor extends WorkerHost {
       failedReason: job.data.failedReason ?? 'Unknown failure',
     };
 
-    await Promise.all([
-      userId
-        ? this.ssePublisherService.notifyUser(userId, 'evaluation:failed', event)
-        : Promise.resolve(),
-      this.ssePublisherService.broadcastToGroups('evaluation:failed', event, 'MONITOR'),
-    ]);
+    if (userId) await this.ssePublisherService.notifyUser(userId, 'evaluation:failed', event);
   }
 }

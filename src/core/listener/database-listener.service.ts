@@ -25,7 +25,7 @@ export class DatabaseCounterListenerService implements OnModuleInit, OnModuleDes
 
   private buildClientConfig(): ClientConfig {
     const host = this.configService.get<string>('DB_HOST');
-    const port = this.configService.get<number>('DB_PORT', 5432);
+    const port = this.configService.get<number>('DB_PORT');
     const user = this.configService.get<string>('DB_USERNAME');
     const password = this.configService.get<string>('DB_PASSWORD');
     const database = this.configService.get<string>('DB_DATABASE');
@@ -136,12 +136,6 @@ export class DatabaseCounterListenerService implements OnModuleInit, OnModuleDes
       1000 * Math.pow(2, this.retryCount),
       DatabaseCounterListenerService.MAX_RETRY_DELAY_MS,
     );
-    this.logger.log(`Reconnection attempt in ${delay}ms...`);
-    this.reconnectTimeout = setTimeout(() => {
-      this.reconnectTimeout = null;
-      this.retryCount++;
-      this.initListener();
-    }, delay);
     this.retryCount++;
 
     this.logger.warn(

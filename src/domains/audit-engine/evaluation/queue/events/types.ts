@@ -1,5 +1,5 @@
 import { JobEventType } from 'src/core/queues/types';
-import { EvaluationDTO } from '../../dto/evaluation.dto';
+import { EvaluationDTO } from '../../dto/response/evaluation.dto';
 
 export interface EvaluationMeta {
   evaluationId?: number;

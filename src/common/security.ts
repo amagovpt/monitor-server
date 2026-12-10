@@ -9,7 +9,8 @@ export async function comparePasswordHash(
   password: string,
   passwordHash: string,
 ): Promise<boolean> {
-  return await bcrypt.compare(password, passwordHash);
+  // Trimmed because generatePasswordHash stores the hash of the trimmed password
+  return await bcrypt.compare(password.trim(), passwordHash);
 }
 
 export function createRandomUniqueHash(): string {

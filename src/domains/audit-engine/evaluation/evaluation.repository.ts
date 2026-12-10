@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder, In } from 'typeorm';
+import { Repository, SelectQueryBuilder, In, EntityManager } from 'typeorm';
 import { Evaluation, PublishStatus } from './entities/evaluation.entity';
 import { FilterMap, SortingMap } from '@common/repositories/base.repository';
 import { BaseFilter, BasePagination, BaseSort, SortCriteria } from 'src/common/interfaces/types';
@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
 import { ContextEnum } from 'src/domains/inventory/context/context.enum';
 import { EvaluationContext } from './entities/contexts-evaluation.entity';
+import { EvaluationArtifact } from './entities/evaluation-artifacts.entity';
 import { EvaluationScoring, EvaluationTargetMetadata } from './types';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import { EVALUATION_CONTEXT_METADATA_CONFIG } from './evaluation.constants';
@@ -22,6 +23,11 @@ export interface EvaluationFilter extends BaseFilter {
   ids: number[] | string[];
   score: string;
   pageId: number;
+  pageTitle: string;
+  A: number;
+  AA: number;
+  AAA: number;
+  tagCount: number;
 }
 
 export interface EvaluationSorting extends BaseSort {
@@ -30,6 +36,11 @@ export interface EvaluationSorting extends BaseSort {
   createdAt: SortCriteria;
   updatedAt: SortCriteria;
   score: SortCriteria;
+  pageTitle: SortCriteria;
+  A: SortCriteria;
+  AA: SortCriteria;
+  AAA: SortCriteria;
+  tagCount: SortCriteria;
 }
 
 type EvaluationQueryRequest = {
@@ -68,15 +79,39 @@ export class EvaluationRepository extends ContextAwareRepository<
       query.andWhere({ id: In(ids.map((id) => (typeof id === 'string' ? parseInt(id, 10) : id))) }),
     score: (query, score) => query.andWhere({ score }),
     pageId: (query, pageId) => query.andWhere({ pageId }),
+    // Contains, ignoring case; % and _ are searched as themselves
+    pageTitle: (query, title) =>
+      query.andWhere(`${this.alias}.pageTitle ILIKE :title`, {
+        title: `%${title.replace(/[\\%_]/g, '\\$&')}%`,
+      }),
+    A: (query, A) => query.andWhere({ A }),
+    AA: (query, AA) => query.andWhere({ AA }),
+    AAA: (query, AAA) => query.andWhere({ AAA }),
+    tagCount: (query, tagCount) => query.andWhere({ tagCount }),
   };
 
   protected readonly sortMap: SortingMap<EvaluationSorting, Evaluation> = {
-    id: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.id`, order),
-    pageId: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.pageId`, order),
-    score: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.score`, order),
-    createdAt: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.createdAt`, order),
-    updatedAt: (query, order: SortCriteria) => query.addOrderBy(`${this.alias}.updatedAt`, order),
+    id: (query, order) => this.orderBy(query, 'id', order),
+    pageId: (query, order) => this.orderBy(query, 'pageId', order),
+    score: (query, order) => this.orderBy(query, 'score', order),
+    createdAt: (query, order) => this.orderBy(query, 'createdAt', order),
+    updatedAt: (query, order) => this.orderBy(query, 'updatedAt', order),
+    pageTitle: (query, order) => this.orderBy(query, 'pageTitle', order),
+    A: (query, order) => this.orderBy(query, 'A', order),
+    AA: (query, order) => this.orderBy(query, 'AA', order),
+    AAA: (query, order) => this.orderBy(query, 'AAA', order),
+    tagCount: (query, order) => this.orderBy(query, 'tagCount', order),
   };
+
+  /** Rows without a value come last, whatever the direction. */
+  private orderBy(
+    query: SelectQueryBuilder<Evaluation>,
+    property: keyof EvaluationSorting & string,
+    order: SortCriteria,
+  ): void {
+    const direction = order.toUpperCase() as 'ASC' | 'DESC';
+    query.addOrderBy(`${this.alias}.${property}`, direction, 'NULLS LAST');
+  }
 
   public async getManyEvaluations(
     websiteId: number,
@@ -94,6 +129,13 @@ export class EvaluationRepository extends ContextAwareRepository<
     this.applyContextRules(query, queryArgs.contexts, queryArgs.securityContext);
     this.applyDynamicFilters(query, queryArgs.filters);
     this.applyDynamicSorting(query, queryArgs.sortings);
+    // Newest first by default; the id breaks ties so that pages never overlap
+    if (Object.keys(query.expressionMap.orderBys).length === 0) {
+      this.orderBy(query, 'createdAt', 'DESC');
+    }
+    if (!query.expressionMap.orderBys[`${this.alias}.id`]) {
+      this.orderBy(query, 'id', 'DESC');
+    }
     this.applyPagination(query, queryArgs.pagination);
     const [data, count] = await query.getManyAndCount();
     return { data, count };
@@ -260,23 +302,34 @@ export class EvaluationRepository extends ContextAwareRepository<
   }
 
   async deleteEvaluation(evaluation: Evaluation, websiteId: number): Promise<void> {
-    this.runInTransaction(async (queryRunner) => {
-      await queryRunner.manager.delete(Evaluation, evaluation.id);
-      const manager = queryRunner.manager;
+    await this.runInTransaction(({ manager }) =>
+      this.removeAndQueueCleanup(manager, evaluation, websiteId),
+    );
+  }
 
-      await this.outboxService.putInOutbox(manager, {
-        aggregateType: ResourceTypes.EVALUATION,
-        aggregateId: evaluation.id,
-        eventType: 'evaluation',
-        payload: {
-          resourceType: ResourceTypes.EVALUATION,
-          resourceId: evaluation.id,
-          action: ACTION_REGISTRY.EVALUATION_DELETE,
-          websiteId: websiteId,
-          pageId: evaluation.pageId,
-          evaluationDate: evaluation.evaluationDate!.toString(),
-        },
-      });
+  /** Removes the evaluation and queues the removal of its files and analytics data. */
+  async removeAndQueueCleanup(
+    manager: EntityManager,
+    evaluation: Evaluation,
+    websiteId: number,
+  ): Promise<void> {
+    const artifacts = await manager.findBy(EvaluationArtifact, { evaluationId: evaluation.id });
+    await manager.delete(Evaluation, evaluation.id);
+
+    await this.outboxService.putInOutbox(manager, {
+      aggregateType: ResourceTypes.EVALUATION,
+      aggregateId: evaluation.id,
+      eventType: 'evaluation',
+      payload: {
+        resourceType: ResourceTypes.EVALUATION,
+        resourceId: evaluation.id,
+        action: ACTION_REGISTRY.EVALUATION_DELETE,
+        websiteId: websiteId,
+        pageId: evaluation.pageId,
+        evaluationDate: evaluation.evaluationDate?.toString() ?? '',
+        frozen: !!evaluation.frozenAt,
+        storageKeys: artifacts.map((artifact) => artifact.storageKey),
+      },
     });
   }
 }

@@ -4,6 +4,7 @@ import { InstitutionRequestDTO } from './dto/request/institution-request.dto';
 import { InstitutionRepository } from './institution.repository';
 import { InstitutionFilterDTO } from './dto/request/institution-filter.dto';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
+import { SecurityContext } from 'src/core/authorization/SecurityContext';
 
 @Injectable()
 export class InstitutionService {
@@ -29,17 +30,30 @@ export class InstitutionService {
     return this.institutionRepository.findOneBy(properties);
   }
 
-  async createOne(createInstitutionDto: CreateInstitutionDto): Promise<Institution> {
+  async createOne(
+    createInstitutionDto: CreateInstitutionDto,
+    securityContext: SecurityContext,
+  ): Promise<Institution> {
     const institution = new Institution();
     institution.shortName = createInstitutionDto.shortName;
     institution.longName = createInstitutionDto.longName;
+    institution.createdById = securityContext.user.id;
 
     const result = await this.institutionRepository.save(institution);
     return result;
   }
 
-  async update(institutionId: number, shortName: string, longName: string): Promise<Institution> {
-    return this.institutionRepository.update(institutionId, { shortName, longName });
+  async update(
+    institutionId: number,
+    shortName: string,
+    longName: string,
+    securityContext: SecurityContext,
+  ): Promise<Institution> {
+    return this.institutionRepository.update(institutionId, {
+      shortName,
+      longName,
+      updatedById: securityContext.user.id,
+    });
   }
 
   async delete(institutionId: number): Promise<any> {

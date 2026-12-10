@@ -1,7 +1,7 @@
 import { ExceptionFilter, Catch, ArgumentsHost, HttpStatus, Logger } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import { Response } from 'express';
-import { DbUniqueConstraint, UNIQUE_CONSTRAINT_MAPPINGS } from './db-unique-constraints.type';
+import { UNIQUE_CONSTRAINT_MAPPINGS } from './db-unique-constraints.type';
 
 const POSTGRES_UNIQUE_VIOLATION_CODE = '23505';
 const POSTGRES_FOREIGN_KEY_VIOLATION_CODE = '23503'; // <-- Código para FK violations
@@ -14,6 +14,7 @@ interface PostgresErrorFields {
   detail?: string;
   constraint?: string;
   column?: string;
+  table?: string;
 }
 
 @Catch(QueryFailedError)
@@ -33,16 +34,19 @@ export class DbConstraintExceptionFilter implements ExceptionFilter {
     const pgDetail = exception.detail ?? driverError.detail;
     const pgConstraint = exception.constraint ?? driverError.constraint;
     const pgColumn = exception.column ?? driverError.column;
+    const pgTable = driverError.table;
 
     // 1. Tratamento de Unique Constraints (23505)
     if (code === POSTGRES_UNIQUE_VIOLATION_CODE) {
-      const detail = pgDetail || '';
+      // "Key (column)=(value) already exists.", or "Key (lower(column::text))=..." for indexes
+      // on expressions. Only the key is searched: the value could contain a column name.
+      const key = /\((.+?)\)=/.exec(pgDetail ?? '')?.[1] ?? '';
       const mapConflict: Record<string, string> = {};
-      const constraints = Object.values(DbUniqueConstraint) as DbUniqueConstraint[];
 
-      for (const constraint of constraints) {
-        if (detail.includes(constraint)) {
-          const mapping = UNIQUE_CONSTRAINT_MAPPINGS[constraint];
+      for (const [column, mapping] of Object.entries(
+        UNIQUE_CONSTRAINT_MAPPINGS[pgTable ?? ''] ?? {},
+      )) {
+        if (new RegExp(`\\b${column}\\b`).test(key)) {
           mapConflict[mapping.property] = mapping.message;
         }
       }

@@ -1,5 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ClientWriteResponse, OpenFgaClient, Tuple, TupleKeyWithoutCondition } from '@openfga/sdk';
+import {
+  ClientWriteRequestOnDuplicateWrites,
+  ClientWriteRequestOnMissingDeletes,
+  ClientWriteResponse,
+  OpenFgaClient,
+  Tuple,
+  TupleKeyWithoutCondition,
+} from '@openfga/sdk';
 import { FGA_CLIENT } from './fga.provider';
 import { FgaRoleSlug, UserPermission } from '../authentication/interfaces/types';
 import {
@@ -11,6 +18,14 @@ import {
   AssignableResource,
   EnquireableResource,
 } from './types/fga.types';
+
+/** OpenFGA refuses more tuples than this in one write. */
+const MAX_TUPLES_PER_WRITE = 100;
+
+const inBatches = <T>(items: T[]): T[][] =>
+  Array.from({ length: Math.ceil(items.length / MAX_TUPLES_PER_WRITE) }, (_, i) =>
+    items.slice(i * MAX_TUPLES_PER_WRITE, (i + 1) * MAX_TUPLES_PER_WRITE),
+  );
 
 @Injectable()
 export class FgaService {
@@ -175,33 +190,42 @@ export class FgaService {
   async createRelationship<T extends ResourceType, A extends AssignableResource>(
     tuple: FgaTupleAssign<T, A>,
   ): Promise<ClientWriteResponse> {
-    return this.fgaClient.write({
-      writes: [tuple],
-    });
+    return this.fgaClient.write(
+      { writes: [tuple] },
+      { conflict: { onDuplicateWrites: ClientWriteRequestOnDuplicateWrites.Ignore } },
+    );
   }
 
   async deleteRelationship<T extends ResourceType, A extends AssignableResource>(
     tuple: FgaTupleAssign<T, A>,
   ): Promise<ClientWriteResponse> {
-    return this.fgaClient.write({
-      deletes: [tuple],
-    });
+    return this.fgaClient.write(
+      { deletes: [tuple] },
+      { conflict: { onMissingDeletes: ClientWriteRequestOnMissingDeletes.Ignore } },
+    );
   }
 
+  /** Not atomic between batches: repeating the call completes what an error left undone. */
   async createBatchesRelationships<T extends ResourceType, A extends AssignableResource>(
     tuples: FgaTupleAssign<T, A>[],
-  ): Promise<ClientWriteResponse> {
-    return this.fgaClient.write({
-      writes: tuples,
-    });
+  ): Promise<void> {
+    for (const writes of inBatches(tuples)) {
+      await this.fgaClient.write(
+        { writes },
+        { conflict: { onDuplicateWrites: ClientWriteRequestOnDuplicateWrites.Ignore } },
+      );
+    }
   }
 
   async deleteBatchesRelationships<T extends ResourceType, A extends AssignableResource>(
     tuples: FgaTupleAssign<T, A>[],
-  ): Promise<ClientWriteResponse> {
-    return this.fgaClient.write({
-      deletes: tuples,
-    });
+  ): Promise<void> {
+    for (const deletes of inBatches(tuples)) {
+      await this.fgaClient.write(
+        { deletes },
+        { conflict: { onMissingDeletes: ClientWriteRequestOnMissingDeletes.Ignore } },
+      );
+    }
   }
 
   async findAllTuplesRelatedToUser(userId: number): Promise<

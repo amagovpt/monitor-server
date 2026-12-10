@@ -690,7 +690,7 @@ describe('EntityRepository Integration (Testcontainers + Postgres)', () => {
       ]);
 
       const rows = await repo.rawQuery(
-        'SELECT COUNT(*)::int AS c FROM test_items WHERE website_id = \$1',
+        'SELECT COUNT(*)::int AS c FROM test_items WHERE website_id = $1',
         [1],
       );
 

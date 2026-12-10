@@ -168,6 +168,10 @@ private buildSafeKeys(evalIdentifier: EvaluationIdentifier): { prefixDir: string
   }
 
   async delete(evaluationIdentifier: EvaluationIdentifier): Promise<void> {
+    // The paths depend on the date, so without one nothing was ever saved
+    if (!evaluationIdentifier.evaluationDate) {
+      return;
+    }
     const { prefixDir: targetDir, baseFileName } = this.buildSafeKeys(evaluationIdentifier);
     const { htmlPath, nodesPath, hashPath, htmlHashPath } = this.buildFilePaths(
       targetDir,

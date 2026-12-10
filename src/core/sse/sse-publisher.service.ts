@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy, Logger, BadRequestException } from '@nestjs/common';
+import { Inject, Injectable, Logger, BadRequestException } from '@nestjs/common';
 import Redis from 'ioredis';
 import { SSE_REDIS_PUBLISHER } from 'src/redis/sse-redis.tokens';
 
@@ -20,7 +20,6 @@ export const GROUP_CHANNELS: Record<SseGroupVisibility, string> = {
   GLOBAL: 'global:events',
 };
 
-// Mantemos o helper CHANNELS para retrocompatibilidade com o SSEService e Testes
 export const CHANNELS = {
   AMS: () => GROUP_CHANNELS.AMS,
   MONITOR: () => GROUP_CHANNELS.MONITOR,
@@ -32,7 +31,7 @@ export const CHANNELS = {
 } as const;
 
 @Injectable()
-export class SsePublisherService implements OnModuleDestroy {
+export class SsePublisherService {
   private readonly logger = new Logger(SsePublisherService.name);
 
   constructor(
@@ -51,8 +50,11 @@ export class SsePublisherService implements OnModuleDestroy {
   }
 
   /**
-   * 1. UNICAST: Envia estritamente para o canal PRIVADO de um utilizador específico.
-   * Não aceita `visibility` como parâmetro porque o propósito é exclusivo para o utilizador.
+   * Sends a notification to a specific user's private SSE channel.
+   * @param userId The ID of the user to notify.
+   * @param eventType The type of the event.
+   * @param payload The payload of the event.
+   * @returns A promise that resolves when the notification is sent.
    */
   async notifyUser(userId: number, eventType: string, payload: unknown): Promise<void> {
     const channel = CHANNELS.PRIVATE(userId);
@@ -66,8 +68,11 @@ export class SsePublisherService implements OnModuleDestroy {
   }
 
   /**
-   * 2. MULTICAST / GROUP BROADCAST: Envia para um ou mais grupos (AMS, MONITOR, GLOBAL).
-   * Não pede userId. O TypeScript impede passar 'PRIVATE' aqui!
+   * Sends a notification to one or more SSE group channels.
+   * @param eventType The type of the event.
+   * @param payload The payload of the event.
+   * @param groups The target SSE groups to broadcast to.
+   * @returns A promise that resolves when the notifications are sent.
    */
   async broadcastToGroups(
     eventType: string,
@@ -92,8 +97,12 @@ export class SsePublisherService implements OnModuleDestroy {
   }
 
   /**
-   * 3. HYBRID (User Action): Quando uma ação de um utilizador precisa de notificar
-   * o canal PRIVADO dele E simultaneamente atualizar grupos (ex: GLOBAL ou AMS).
+   * Sends a notification to a specific user's private SSE channel and optionally to one or more SSE group channels.
+   * @param userId The ID of the user to notify.
+   * @param eventType The type of the event.
+   * @param payload The payload of the event.
+   * @param groups The target SSE groups to broadcast to.
+   * @returns A promise that resolves when the notifications are sent.
    */
   async notifyUserAndGroups(
     userId: number,
@@ -105,9 +114,5 @@ export class SsePublisherService implements OnModuleDestroy {
       this.notifyUser(userId, eventType, payload),
       groups.length > 0 ? this.broadcastToGroups(eventType, payload, groups) : Promise.resolve(),
     ]);
-  }
-
-  async onModuleDestroy() {
-    await this.redisPublisher.quit();
   }
 }

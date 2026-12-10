@@ -140,7 +140,6 @@ export class CrawlerPageRepository extends ContextAwareRepository<
     if (!crawlerPageIds?.length) {
       return false;
     }
-    1;
     const contextId = getContextIdByRole(securityContext.user.role_slug);
     if (!contextId) {
       throw new BadRequestException('User role does not have an associated context');

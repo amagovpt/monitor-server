@@ -1,28 +1,32 @@
-import { Institution } from 'src/domains/inventory/institution/institution.entity';
-import { Website } from 'src/domains/inventory/website/website.entity';
-
-export type UniqueEntityProperty = keyof Institution | keyof Website;
-
-export enum DbUniqueConstraint {
-  ORGANIZATION_SHORT_NAME = 'short_name',
-  ORGANIZATION_LONG_NAME = 'long_name',
-  WEBSITE_BASE_URL = 'base_url',
-}
-
+/**
+ * Message of each unique violation, by table and column. The same column name exists in
+ * several tables, so the column alone is not enough.
+ */
 export const UNIQUE_CONSTRAINT_MAPPINGS: Record<
-  DbUniqueConstraint,
-  { property: UniqueEntityProperty; message: string }
+  string,
+  Record<string, { property: string; message: string }>
 > = {
-  [DbUniqueConstraint.ORGANIZATION_SHORT_NAME]: {
-    property: 'shortName',
-    message: 'Organization with this shortName already exists.',
+  institutions: {
+    short_name: {
+      property: 'shortName',
+      message: 'Organization with this shortName already exists.',
+    },
+    long_name: { property: 'longName', message: 'Organization with this longName already exists.' },
   },
-  [DbUniqueConstraint.ORGANIZATION_LONG_NAME]: {
-    property: 'longName',
-    message: 'Organization with this longName already exists.',
+  websites: {
+    base_url: { property: 'baseUrl', message: 'Website with this baseUrl already exists.' },
   },
-  [DbUniqueConstraint.WEBSITE_BASE_URL]: {
-    property: 'baseUrl',
-    message: 'Website with this baseUrl already exists.',
+  teams: {
+    short_name: { property: 'teamName', message: 'A team with this name already exists.' },
+  },
+  users: {
+    username: {
+      property: 'username',
+      message: 'A user with the provided username already exists.',
+    },
+    cc_number: {
+      property: 'ccNumber',
+      message: 'A user with the provided citizen card number already exists.',
+    },
   },
 };

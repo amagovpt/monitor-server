@@ -1,6 +1,10 @@
-import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { CrawlerStatus, CrawlerWebsite } from '../entities/crawler-website.entity';
 import { QUEUE_NAMES } from '@core/queues/queues.config';
-import { Job } from 'bullmq';
+import { Job, Queue } from 'bullmq';
 import { SsePublisherService } from '@core/sse/sse-publisher.service';
 import {
   CrawlerJobData,
@@ -8,17 +12,23 @@ import {
   CrawlerProgress,
   CrawlerFailed,
   CrawlerCompleted,
-  CrawlerStalled,
   CrawlerDrained,
 } from '../types/events';
 import { CrawlWebsiteHandler } from '../handlers/crawl-websites.handler';
+import { CrawlerJobSchema } from './job.schemas';
 
 @Processor(QUEUE_NAMES.CRAWL_PUBLIC, {
   concurrency: 1,
 })
 export class CrawlPublicWorker extends WorkerHost {
+  private readonly logger = new Logger(CrawlPublicWorker.name);
+
   constructor(
     private readonly crawlWebsiteHandler: CrawlWebsiteHandler,
+    @InjectQueue(QUEUE_NAMES.CRAWL_PUBLIC_DLQ)
+    private readonly dlqQueue: Queue,
+    @InjectRepository(CrawlerWebsite)
+    private readonly crawlerWebsiteRepository: Repository<CrawlerWebsite>,
 
     private readonly SsePublisherService: SsePublisherService,
   ) {
@@ -30,12 +40,20 @@ export class CrawlPublicWorker extends WorkerHost {
       throw new Error(`Job ${job?.id} processado sem payload de dados (job.data é undefined).`);
     }
 
+    CrawlerJobSchema.parse(job.data);
+
+    await this.crawlerWebsiteRepository.update(
+      { id: job.data.crawlerId },
+      { status: CrawlerStatus.PROCESSING, startedAt: new Date() },
+    );
+
     await this.crawlWebsiteHandler.execute({
       id: job.data.crawlerId,
       baseUrl: job.data.baseUrl,
     });
   }
 
+  // MyMonitor users only hear about their own work: these events never go to the MONITOR group
   @OnWorkerEvent('active')
   onActive(job: Job<CrawlerJobData>) {
     if (!job?.data) return;
@@ -50,12 +68,9 @@ export class CrawlPublicWorker extends WorkerHost {
       userId,
     };
 
-    return Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'crawler:started', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('crawler:started', event, 'MONITOR'),
-    ]);
+    return userId
+      ? this.SsePublisherService.notifyUser(userId, 'crawler:started', event)
+      : Promise.resolve();
   }
 
   @OnWorkerEvent('progress')
@@ -73,17 +88,34 @@ export class CrawlPublicWorker extends WorkerHost {
       progress,
     };
 
-    return Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'crawler:progress', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('crawler:progress', event, 'MONITOR'),
-    ]);
+    return userId
+      ? this.SsePublisherService.notifyUser(userId, 'crawler:progress', event)
+      : Promise.resolve();
   }
 
   @OnWorkerEvent('failed')
-  onFailed(job: Job<CrawlerJobData>, error: Error) {
+  async onFailed(job: Job<CrawlerJobData>, error: Error) {
     if (!job?.data) return;
+
+    // Only set when the queue will not run the job again. Counting attempts is not enough:
+    // a job that stalls too often is failed before using them all.
+    if (!job.finishedOn) return;
+
+    try {
+      await this.crawlerWebsiteRepository.update(
+        { id: job.data.crawlerId },
+        { status: CrawlerStatus.FAILED },
+      );
+      await this.dlqQueue.add('failed-job', {
+        ...job.data,
+        lastError: error.message,
+        failedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      this.logger.error(
+        `Could not record the failure of job ${job.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     const { websiteId, baseUrl, userId, crawlerId } = job.data;
 
@@ -96,34 +128,7 @@ export class CrawlPublicWorker extends WorkerHost {
       failedReason: error.message,
     };
 
-    return Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'crawler:failed', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('crawler:failed', event, 'MONITOR'),
-    ]);
-  }
-
-  @OnWorkerEvent('stalled')
-  onStalled(job: Job<CrawlerJobData>) {
-    if (!job?.data) return;
-
-    const { websiteId, baseUrl, userId, crawlerId } = job.data;
-
-    const event: CrawlerStalled = {
-      event: 'crawler:stalled',
-      crawlerId,
-      websiteId,
-      baseUrl,
-      userId,
-    };
-
-    return Promise.all([
-      userId
-        ? this.SsePublisherService.notifyUser(userId, 'crawler:stalled', event)
-        : Promise.resolve(),
-      this.SsePublisherService.broadcastToGroups('crawler:stalled', event, 'MONITOR'),
-    ]);
+    if (userId) await this.SsePublisherService.notifyUser(userId, 'crawler:failed', event);
   }
 
   @OnWorkerEvent('completed')
@@ -142,7 +147,6 @@ export class CrawlPublicWorker extends WorkerHost {
     if (userId) {
       await this.SsePublisherService.notifyUser(userId, 'crawler:completed', event);
     }
-    await this.SsePublisherService.broadcastToGroups('crawler:completed', event, 'MONITOR');
   }
 
   @OnWorkerEvent('drained')

@@ -4,6 +4,7 @@ import Redis from 'ioredis';
 import { SSEService } from './sse.service';
 import { CHANNELS, SseEventEnvelope, SsePublisherService } from './sse-publisher.service';
 import { SSE_REDIS_PUBLISHER, SSE_REDIS_SUBSCRIBER } from '../../redis/sse-redis.tokens';
+import { SseRedisModule } from '../../redis/sse-redis.module';
 import { firstValueFrom, take, timeout, toArray } from 'rxjs';
 
 describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
@@ -13,14 +14,13 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
   let publisherService: SsePublisherService;
   let sseService: SSEService;
 
-  // O serviço faz quit() ao subscriber no onModuleDestroy; um segundo quit() numa ligação
-  // já fechada rejeita com "Connection is closed", por isso fechamos sempre de forma segura.
+  // quit() rejects with "Connection is closed" when the connection is already closed.
   const safeQuit = async (client: Redis) => {
     if (client.status === 'end') return;
     await client.quit().catch(() => undefined);
   };
 
-  // Em vez de dormir um tempo fixo, espera até o Redis reportar um subscritor no canal.
+  // Instead of sleeping for a fixed duration, wait until Redis reports a subscriber for the channel.
   const waitForSubscription = async (channel: string, timeoutMs = 3000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -58,9 +58,27 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
     publisherService = module.get<SsePublisherService>(SsePublisherService);
     sseService = module.get<SSEService>(SSEService);
 
-    // Inicializa o ciclo de vida do serviço principal
+    // Initialize the lifecycle of the main service
     await sseService.onModuleInit();
   }, 60000);
+
+  it('shuts down cleanly: each Redis connection is closed once', async () => {
+    process.env.REDIS_HOST = container.getHost();
+    process.env.REDIS_PORT = String(container.getMappedPort(6379));
+    const moduleRef = await Test.createTestingModule({
+      imports: [SseRedisModule],
+      providers: [SSEService, SsePublisherService],
+    }).compile();
+    const app = await moduleRef.createNestApplication().init();
+    const clients = [SSE_REDIS_PUBLISHER, SSE_REDIS_SUBSCRIBER].map((token) =>
+      app.get<Redis>(token, { strict: false }),
+    );
+
+    await expect(app.close()).resolves.toBeUndefined();
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(clients.map((client) => client.status)).toEqual(['end', 'end']);
+  });
 
   afterAll(async () => {
     await sseService.onModuleDestroy();
@@ -96,7 +114,7 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
   it('should receive messages broadcasted to the GLOBAL channel via broadcastToGroups', async () => {
     const userId = 111;
 
-    // O canal GLOBAL é subscrito no onModuleInit, não é preciso esperar.
+    // The GLOBAL channel is subscribed in onModuleInit, so no wait is needed.
     const stream$ = sseService.getUserStream(userId, ['GLOBAL']);
     const eventPromise = firstValueFrom(stream$.pipe(timeout(3000)));
 
@@ -163,8 +181,8 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
 
     await waitForSubscription(CHANNELS.PRIVATE(regularUserId));
 
-    // O evento AMS é publicado primeiro e um evento de controlo (GLOBAL) a seguir.
-    // O Redis mantém a ordem, logo se o AMS vazasse seria ele o primeiro a chegar.
+    // The AMS event is published first, followed by a control event (GLOBAL).
+    // Redis preserves the order, so an AMS leak would make it the first event received.
     await publisherService.broadcastToGroups('AMS_SECRET_ALERT', { restricted: true }, 'AMS');
     await publisherService.broadcastToGroups('CONTROL_EVENT', { ok: true }, 'GLOBAL');
 
@@ -184,13 +202,13 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
 
     await waitForSubscription(CHANNELS.PRIVATE(monitorUserId));
 
-    // 1. Dispara evento exclusivo de AMS (deve ser filtrado/ignorado para o MONITOR)
+    // 1. Publish an AMS-only event (it must be filtered or ignored for MONITOR)
     await publisherService.broadcastToGroups('AMS_AUDIT_OVERRIDE', { secretAmsData: 123 }, 'AMS');
 
-    // 2. Dispara evento exclusivo de MONITOR (deve ser entregue)
+    // 2. Publish a MONITOR-only event (it must be delivered)
     await publisherService.broadcastToGroups('MONITOR_QUEUE_STATUS', { queueSize: 5 }, 'MONITOR');
 
-    // 3. Dispara evento GLOBAL como sentinela final (deve ser entregue)
+    // 3. Publish a GLOBAL sentinel event (it must be delivered)
     await publisherService.broadcastToGroups('GLOBAL_PING', { ok: true }, 'GLOBAL');
 
     const receivedEvents = await eventsPromise;
@@ -216,17 +234,17 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
 
     await waitForSubscription(CHANNELS.PRIVATE(nimdaUserId));
 
-    // 1. Dispara evento exclusivo de MONITOR (deve ser bloqueado para NIMDA)
+    // 1. Publish a MONITOR-only event (it must be blocked for NIMDA)
     await publisherService.broadcastToGroups(
       'MONITOR_WORKER_HEARTBEAT',
       { workerId: 'w-1' },
       'MONITOR',
     );
 
-    // 2. Dispara evento exclusivo de AMS (deve ser entregue)
+    // 2. Publish an AMS-only event (it must be delivered)
     await publisherService.broadcastToGroups('AMS_SYSTEM_CONFIG_CHANGED', { flag: true }, 'AMS');
 
-    // 3. Dispara evento PRIVADO para este NIMDA como sentinela (deve ser entregue)
+    // 3. Publish a PRIVATE event for this NIMDA as a sentinel (it must be delivered)
     await publisherService.notifyUser(nimdaUserId, 'PRIVATE_NIMDA_ALERT', { done: true });
 
     const receivedEvents = await eventsPromise;
@@ -271,13 +289,13 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
       waitForSubscription(CHANNELS.PRIVATE(regularUserId)),
     ]);
 
-    // Dispara um broadcast simultâneo para AMS e MONITOR
+    // Publish a simultaneous broadcast for AMS and MONITOR
     await publisherService.broadcastToGroups('CROSS_ROLE_EVENT', { action: 'SYNC' }, [
       'AMS',
       'MONITOR',
     ]);
 
-    // Dispara um sentinela GLOBAL a seguir para destravar a stream do USER e fechar as contagens
+    // Publish a GLOBAL sentinel afterward to unblock the USER stream and finish the counts
     await publisherService.broadcastToGroups('SENTINEL_GLOBAL', { end: true }, 'GLOBAL');
 
     const [nimdaEvents, monitorEvents, userEvents] = await Promise.all([
@@ -421,10 +439,10 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
     );
     const amsStream$ = sseService.getUserStream(
       amsUserId,
-      sseService.getVisibilitiesForRole('NIMDA'), // NIMDA tem acesso a AMS
+      sseService.getVisibilitiesForRole('NIMDA'), // NIMDA has access to AMS
     );
 
-    // Cada um espera receber exatamente 3 eventos legítimos do seu domínio
+    // Each stream expects to receive exactly 3 legitimate events from its domain
     const monitorPromise = firstValueFrom(monitorStream$.pipe(take(3), toArray(), timeout(4000)));
     const amsPromise = firstValueFrom(amsStream$.pipe(take(3), toArray(), timeout(4000)));
 
@@ -433,18 +451,18 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
       waitForSubscription(CHANNELS.PRIVATE(amsUserId)),
     ]);
 
-    // Dispara uma rajada alternada e cruzada de eventos
+    // Publish an alternating burst of cross-domain events
     await publisherService.broadcastToGroups('MONITOR_METRIC_1', { val: 1 }, 'MONITOR');
     await publisherService.broadcastToGroups('AMS_AUDIT_1', { secure: true }, 'AMS');
     await publisherService.broadcastToGroups('MONITOR_METRIC_2', { val: 2 }, 'MONITOR');
     await publisherService.broadcastToGroups('AMS_AUDIT_2', { secure: true }, 'AMS');
 
-    // Evento global para garantir que ambos fecham o take(3) se contarmos com o GLOBAL
+    // Publish a global event to ensure both streams complete take(3), counting GLOBAL as one event
     await publisherService.broadcastToGroups('GLOBAL_SYNC', { sync: true }, 'GLOBAL');
 
     const [monitorEvents, amsEvents] = await Promise.all([monitorPromise, amsPromise]);
 
-    // Validações estritas para o MONITOR
+    // Strict validations for MONITOR
     const monitorTypes = monitorEvents.map((e) => e.type);
     expect(monitorTypes).toEqual(['MONITOR_METRIC_1', 'MONITOR_METRIC_2', 'GLOBAL_SYNC']);
     monitorEvents.forEach((e) => {
@@ -452,7 +470,7 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
       expect(env.visibility).not.toBe('AMS');
     });
 
-    // Validações estritas para o AMS (NIMDA)
+    // Strict validations for AMS (NIMDA)
     const amsTypes = amsEvents.map((e) => e.type);
     expect(amsTypes).toEqual(['AMS_AUDIT_1', 'AMS_AUDIT_2', 'GLOBAL_SYNC']);
     amsEvents.forEach((e) => {
@@ -464,22 +482,22 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
   it('SECURITY BOUNDARY: a user with USER role should be completely deaf to both AMS and MONITOR broadcasts', async () => {
     const standardUserId = 801;
 
-    // USER só tem ['GLOBAL', 'PRIVATE']
+    // USER only has ['GLOBAL', 'PRIVATE']
     const stream$ = sseService.getUserStream(
       standardUserId,
       sseService.getVisibilitiesForRole('USER'),
     );
 
-    // O único evento que deve furar a barreira é o GLOBAL sentinela
+    // The only event that should pass the boundary is the GLOBAL sentinel
     const eventPromise = firstValueFrom(stream$.pipe(timeout(3000)));
 
     await waitForSubscription(CHANNELS.PRIVATE(standardUserId));
 
-    // Inunda o Redis com eventos restritos de AMS e MONITOR
+    // Flood Redis with restricted AMS and MONITOR events
     await publisherService.broadcastToGroups('AMS_INTERNAL_STATE', { token: 'secret-ams' }, 'AMS');
     await publisherService.broadcastToGroups('MONITOR_SYSTEM_HEALTH', { cpu: 99 }, 'MONITOR');
 
-    // Envia o evento legítimo que o USER tem permissão para ver
+    // Send the legitimate event that USER is allowed to see
     await publisherService.broadcastToGroups('USER_WELCOME', { message: 'hello' }, 'GLOBAL');
 
     const event = await eventPromise;
@@ -491,7 +509,7 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
     expect(envelope.visibility).toBe('GLOBAL');
     expect(envelope.payload).toEqual({ message: 'hello' });
 
-    // Garante que o payload não contém vestígios de dados confidenciais das outras visibilidades
+    // Ensure the payload contains no traces of confidential data from the other visibilities
     expect(JSON.stringify(event)).not.toContain('secret-ams');
     expect(JSON.stringify(event)).not.toContain('cpu');
   });
@@ -499,14 +517,14 @@ describe('SseModule Integration (Testcontainers - Robust Scenarios)', () => {
   it('DYNAMIC ROLE TRANSITION / MULTI-STREAM: same user session querying different role scopes maintains proper channel boundaries', async () => {
     const userId = 901;
 
-    // Simula o mesmo utilizador a abrir uma stream como MONITOR e depois outra como NIMDA (simulando re-auth ou painéis distintos)
+    // Simulate the same user opening one stream as MONITOR and another as NIMDA (simulating re-authentication or separate dashboards)
     const monitorStream$ = sseService.getUserStream(userId, ['MONITOR', 'GLOBAL']);
     const amsStream$ = sseService.getUserStream(userId, ['AMS', 'GLOBAL']);
 
     const monitorPromise = firstValueFrom(monitorStream$.pipe(take(1), timeout(3000)));
     const amsPromise = firstValueFrom(amsStream$.pipe(take(1), timeout(3000)));
 
-    // Dispara eventos específicos para ambos os canais em simultâneo
+    // Publish role-specific events to both channels simultaneously
     await publisherService.broadcastToGroups('MONITOR_PING', { ping: 'mon' }, 'MONITOR');
     await publisherService.broadcastToGroups('AMS_PING', { ping: 'ams' }, 'AMS');
 

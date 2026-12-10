@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  EntityManager,
+  FindOptionsWhere,
+  IsNull,
+  Not,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { PermissionLevel, User } from '../user.entity';
+import { equalsIgnoringCase } from 'src/common/database/equals-ignoring-case';
 import { BaseTransactionalRepository } from '@common/repositories/base-transactional.repository';
 import { FilterMap, PaginationResponse, SortingMap } from '@common/repositories/base.repository';
 import { BaseFilter, BasePagination, BaseSort, SortCriteria } from 'src/common/interfaces/types';
@@ -13,6 +21,9 @@ import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
+import { TeamMembers } from 'src/domains/allocations/relations/team-members/team-members.entity';
+import { UserWebsite } from 'src/domains/allocations/relations/user-websites/user-websites.entity';
+import { detachOrphanWebsitesFromMonitorContext } from 'src/domains/allocations/relations/website-monitor-context.sync';
 
 export interface UserFilter extends BaseFilter, Pick<User, 'id' | 'username'> {
   id: number;
@@ -104,8 +115,8 @@ export class UserRepository extends BaseTransactionalRepository<User, UserFilter
         'displayName', role.display_name,
         'description', role.description
       ) AS role`,
-      `( SELECT COUNT(1) FROM team_member TM WHERE TM.user_id = ${this.alias}.id) AS "teamCount"`,
-      `( SELECT COUNT(1) FROM users_websites UW WHERE UW.user_id = ${this.alias}.id) AS "websiteCount"`,
+      `( SELECT COUNT(1) FROM team_member TM WHERE TM.user_id = ${this.alias}.id)::int AS "teamCount"`,
+      `( SELECT COUNT(1) FROM users_websites UW WHERE UW.user_id = ${this.alias}.id)::int AS "websiteCount"`,
     ]);
 
     // 4. QUARTO: Paginação e execução paralela
@@ -140,7 +151,7 @@ export class UserRepository extends BaseTransactionalRepository<User, UserFilter
   }): Promise<User[] | null> {
     const { ccNumber, username } = criteria;
 
-    const whereConditions: FindOptionsWhere<User>[] = [{ username }];
+    const whereConditions: FindOptionsWhere<User>[] = [{ username: equalsIgnoringCase(username) }];
 
     if (ccNumber) {
       whereConditions.push({ ccNumber });
@@ -151,23 +162,63 @@ export class UserRepository extends BaseTransactionalRepository<User, UserFilter
     });
   }
 
+  /** The citizen card number of a soft-deleted user does not prevent another one from using it. */
+  private async releaseCcNumber(manager: EntityManager, user: User): Promise<void> {
+    if (!user.ccNumber) return;
+
+    await manager.update(
+      User,
+      {
+        ccNumber: user.ccNumber,
+        deletedAt: Not(IsNull()),
+        ...(user.id && { id: Not(user.id) }),
+      },
+      { ccNumber: null as unknown as string },
+    );
+  }
+
+  private async queueUserCreation(
+    manager: EntityManager,
+    userId: number,
+    role: RoleSlug,
+    permission: PermissionLevel,
+  ): Promise<void> {
+    await this.outboxService.putInOutbox(manager, {
+      aggregateType: FGA_RESOURCE.USER,
+      aggregateId: userId,
+      eventType: AuthorizationEvent.AUTHORIZATION,
+      payload: {
+        resourceType: FGA_RESOURCE.USER,
+        resourceId: userId,
+        action: AUTHORIZATION_ACTION.USER_CREATE,
+        userId,
+        role,
+        permission,
+      },
+    });
+  }
+
   async createUser(user: User, role: RoleSlug, permission: PermissionLevel): Promise<User> {
     return this.runInTransaction(async (queryRunner) => {
-      const savedUser = await queryRunner.manager.save(User, user);
       const manager = queryRunner.manager;
-      await this.outboxService.putInOutbox(manager, {
-        aggregateType: FGA_RESOURCE.USER,
-        aggregateId: savedUser.id,
-        eventType: AuthorizationEvent.AUTHORIZATION,
-        payload: {
-          resourceType: FGA_RESOURCE.USER,
-          resourceId: savedUser.id,
-          action: AUTHORIZATION_ACTION.USER_CREATE,
-          userId: savedUser.id,
-          role: role,
-          permission: permission,
-        },
-      });
+      await this.releaseCcNumber(manager, user);
+      const savedUser = await manager.save(User, user);
+      await this.queueUserCreation(manager, savedUser.id, role, permission);
+
+      return savedUser;
+    });
+  }
+
+  /** Brings a soft-deleted user back, saving the given state and authorizing it again. */
+  async recoverUser(user: User, role: RoleSlug, permission: PermissionLevel): Promise<User> {
+    return this.runInTransaction(async (queryRunner) => {
+      const manager = queryRunner.manager;
+      await this.releaseCcNumber(manager, user);
+      await manager.restore(User, { id: user.id });
+      user.deletedAt = null as unknown as Date;
+      user.deletedById = null as unknown as number;
+      const savedUser = await manager.save(User, user);
+      await this.queueUserCreation(manager, savedUser.id, role, permission);
 
       return savedUser;
     });
@@ -184,44 +235,73 @@ export class UserRepository extends BaseTransactionalRepository<User, UserFilter
   ): Promise<User> {
     const hasAuthorizationChanges = Boolean(options.newRoleSlug || options.newPermission);
 
-    if (!hasAuthorizationChanges) {
-      return this.getOrmRepository().save(user);
-    }
-
     return this.runInTransaction(async (queryRunner) => {
-      const updatedUser = await queryRunner.manager.save(User, user);
       const manager = queryRunner.manager;
+      await this.releaseCcNumber(manager, user);
+      const updatedUser = await manager.save(User, user);
 
-      await this.outboxService.putInOutbox(manager, {
-        aggregateType: FGA_RESOURCE.USER,
-        aggregateId: updatedUser.id,
-        eventType: AuthorizationEvent.AUTHORIZATION,
-        payload: {
-          action: AUTHORIZATION_ACTION.USER_UPDATE,
-          resourceType: FGA_RESOURCE.USER,
-          resourceId: updatedUser.id,
-          userId: updatedUser.id,
-          role: options.role,
-          permission: options.permission,
-          newRole: options.newRoleSlug,
-          newPermission: options.newPermission,
-        },
-      });
+      if (hasAuthorizationChanges) {
+        await this.outboxService.putInOutbox(manager, {
+          aggregateType: FGA_RESOURCE.USER,
+          aggregateId: updatedUser.id,
+          eventType: AuthorizationEvent.AUTHORIZATION,
+          payload: {
+            action: AUTHORIZATION_ACTION.USER_UPDATE,
+            resourceType: FGA_RESOURCE.USER,
+            resourceId: updatedUser.id,
+            userId: updatedUser.id,
+            role: options.role,
+            permission: options.permission,
+            newRole: options.newRoleSlug,
+            newPermission: options.newPermission,
+          },
+        });
+      }
 
       return updatedUser;
     });
   }
 
-  async deleteUser(userId: number): Promise<void> {
+  /**
+   * Soft delete: the row stays, so that the username remains taken and the records
+   * the user created keep their author. Assignments to websites and teams are removed.
+   */
+  async deleteUser(userId: number, actorId: number): Promise<void> {
     return this.runInTransaction(async (queryRunner) => {
-      await queryRunner.manager.delete(User, { id: userId });
       const manager = queryRunner.manager;
 
+      // Serializes concurrent changes of this user until the transaction ends.
+      await manager
+        .createQueryBuilder(User, 'user')
+        .where('user.id = :userId', { userId })
+        .setLock('pessimistic_write')
+        .getOne();
+
+      const assignments = await manager.find(UserWebsite, {
+        where: { userId },
+        select: ['websiteId'],
+      });
+
+      await manager.delete(UserWebsite, { userId });
+      await manager.delete(TeamMembers, { userId });
+
+      // Websites (and their pages) with no user nor team left leave the MONITOR context
+      await detachOrphanWebsitesFromMonitorContext(
+        manager,
+        assignments.map((a) => a.websiteId),
+      );
+
+      await manager.update(
+        User,
+        { id: userId },
+        { deletedAt: new Date(), deletedById: actorId, updatedById: actorId },
+      );
+
+      // Purges every authorization tuple of the user (role, teams and websites)
       await this.outboxService.putInOutbox(manager, {
         aggregateType: FGA_RESOURCE.USER,
         aggregateId: userId,
         eventType: AuthorizationEvent.AUTHORIZATION,
-        action: AUTHORIZATION_ACTION.USER_DELETE,
         payload: {
           resourceType: FGA_RESOURCE.USER,
           resourceId: userId,

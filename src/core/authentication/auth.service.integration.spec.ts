@@ -16,7 +16,7 @@ import { InternalServerErrorException, UnauthorizedException } from '@nestjs/com
 import { JwtService } from '@nestjs/jwt';
 
 import { AuthService, JWTTokenPayload } from './auth.service';
-import { jwtConstants, NAME_CONVERTER } from './constants/constants';
+import { NAME_CONVERTER } from './constants/constants';
 
 /**
  * Password hashing is a collaborator with its own tests, so it is replaced by a trivial,
@@ -203,7 +203,7 @@ describe('AuthService Integration (Testcontainers Postgres + Redis, real JWT)', 
 
     userRepo = dataSource.getRepository(TestUser);
     // Same secret the application uses, so tokens built here are valid for verifyJWT
-    jwt = new JwtService({ secret: jwtConstants.secret });
+    jwt = new JwtService({ secret: 'integration-test-secret' });
     service = new AuthService(
       userRepo as any,
       redis,
@@ -335,6 +335,15 @@ describe('AuthService Integration (Testcontainers Postgres + Redis, real JWT)', 
       await insertUser({ username: 'alice', password: 'pw', roleId });
 
       expect(await service.verifyUserCredentials('alice', 'wrong')).toBeNull();
+    });
+
+    it('finds the username regardless of case, returning it as stored', async () => {
+      const roleId = await insertRole('admin');
+      const id = await insertUser({ username: 'Alice', password: 'pw', roleId });
+
+      const user = await service.verifyUserCredentials('aLICE', 'pw');
+
+      expect(user).toMatchObject({ id, username: 'Alice' });
     });
 
     it('returns null for an unknown username', async () => {

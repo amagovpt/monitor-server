@@ -16,6 +16,11 @@ import { AuthenticatedUser, RoleSlug } from 'src/core/authentication/interfaces/
 import { AccessibilityStatementResponseDto } from './dto/accessibility-statement.response.dto';
 import { AccessibilityStatementDocs } from './accessibility-statement.swagger';
 import { Protected } from 'src/core/authorization/decorators/protected.decorator';
+import {
+  AMS_ROLE_EDITOR,
+  AMS_ROLE_MANAGER,
+  AMS_ROLE_VIEWER,
+} from 'src/core/authorization/policies/role.policies';
 
 @Controller('accessibility-statement')
 export class AccessibilityStatementController {
@@ -39,11 +44,7 @@ export class AccessibilityStatementController {
   @HttpCode(200)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_view_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_VIEWER,
   })
   async findOneById(@Param('id', ParseIntPipe) id: number) {
     return await this.accessibilityStatementService.findById(id);
@@ -54,11 +55,7 @@ export class AccessibilityStatementController {
   @HttpCode(200)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_edit_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_EDITOR,
   })
   async upsert(@Body() dto: AccessibilityStatementResponseDto) {
     return await this.accessibilityStatementService.upsertStatement(dto);
@@ -69,11 +66,7 @@ export class AccessibilityStatementController {
   @HttpCode(204)
   @Protected({
     roles: [RoleSlug.ADMIN],
-    fga: {
-      objectType: 'role',
-      action: 'can_manage_users',
-      resourceIdResolver: () => 'ams',
-    },
+    fga: AMS_ROLE_MANAGER,
   })
   async deleteById(@Param('id', ParseIntPipe) id: number) {
     await this.accessibilityStatementService.deleteById(id);

@@ -4,8 +4,8 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { Queue } from 'bullmq';
@@ -44,7 +44,7 @@ export class TagEvaluationInitiationStrategy implements EvaluationInitiator, OnM
     const contextId = securityContext.user.context.id;
 
     const websites = await this.dataSource.query<Array<{ id: number }>>(
-      'SELECT DISTINCT w.id FROM websites w INNER JOIN website_tags wt ON wt.website_id = w.id WHERE wt.tag_id IN(' +
+      'SELECT DISTINCT w.id FROM websites w INNER JOIN website_tags wt ON wt.website_id = w.id WHERE w.deleted_at IS NULL AND wt.tag_id IN(' +
         targetIds.join(',') +
         ')',
     );
@@ -59,7 +59,7 @@ export class TagEvaluationInitiationStrategy implements EvaluationInitiator, OnM
       opts: {
         jobId: `ctx-${contextId}-website-${website.id}`,
         removeOnComplete: true,
-        removeOnFail: { age: 3600 },
+        removeOnFail: true,
         attempts: 3,
         backoff: {
           type: 'exponential',

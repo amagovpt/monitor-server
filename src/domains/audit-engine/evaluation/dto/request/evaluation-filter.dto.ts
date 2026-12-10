@@ -1,33 +1,32 @@
-import { BaseFilterDTO } from "src/common/dto/request/base-filter.dto";
-import { Evaluation } from "../../entities/evaluation.entity";
-import {  IsEnum, IsNumber, IsOptional, IsString } from "class-validator";
+import { BaseFilterDTO } from 'src/common/dto/request/base-filter.dto';
+import { Evaluation } from '../../entities/evaluation.entity';
+import { IsInt, IsNumberString, IsOptional, IsString } from 'class-validator';
 
-
-
-export class EvaluationFilterDTO extends BaseFilterDTO<Evaluation> implements Required<Pick<Evaluation,  'pageTitle' | 'score' | 'A' | 'AA' | 'AAA'  | 'tagCount'>> {
-
+export class EvaluationFilterDTO
+  extends BaseFilterDTO<Evaluation>
+  implements Required<Pick<Evaluation, 'pageTitle' | 'score' | 'A' | 'AA' | 'AAA' | 'tagCount'>>
+{
   @IsOptional()
   @IsString()
   pageTitle: string;
 
   @IsOptional()
-  @IsString()
+  @IsNumberString()
   score: string;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   A: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   AA: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   AAA: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   tagCount: number;
-  
 }

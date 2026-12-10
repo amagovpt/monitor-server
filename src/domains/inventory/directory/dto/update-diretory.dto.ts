@@ -1,20 +1,7 @@
-import {
-  IsArray,
-  IsBoolean,
-  IsEnum,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Min,
-} from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { TagMatchingStrategyType } from '../directory.entity';
 
 export class UpdateDirectory {
-  @IsOptional()
-  @IsNumber({}, { message: 'directoryId must be a number' })
-  directoryId: number;
-
   @IsOptional()
   @IsEnum(['UNION', 'INTERSECTION'], {
     message: "strategy must be either 'UNION' or 'INTERSECTION'",
@@ -27,5 +14,6 @@ export class UpdateDirectory {
 
   @IsString({ message: 'name must be a string' })
   @IsOptional()
+  @MaxLength(255, { message: 'name must have at most 255 characters' })
   name: string;
 }

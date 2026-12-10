@@ -18,12 +18,14 @@ import {
 } from 'src/core/authentication/interfaces/types';
 import { UserQueryDTO } from './dto/request/user-request.dto';
 import { UserDTO } from './dto/user.dto';
+import { UserDetailDTO } from './dto/user-detail.dto';
 import { UserRepository } from './repositories/user.repository';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { RoleService } from '../role/role.service';
 import { UpdateMeDTO } from './dto/update-user-me.dto';
 import { Not } from 'typeorm';
+import { equalsIgnoringCase } from 'src/common/database/equals-ignoring-case';
 import { FieldConflictException } from 'src/common/exceptions/conflict.exception';
 import { Role } from '../role/roles.entity';
 
@@ -79,7 +81,8 @@ export class UserService {
 
     const updateResult = await this.userRepository
       .getOrmRepository()
-      .update({ id: userId }, { password: newPasswordHash });
+      // A new hash: the tokens issued with the previous password stop being accepted
+      .update({ id: userId }, { password: newPasswordHash, uniqueHash: createRandomUniqueHash() });
 
     if (updateResult.affected === 0) {
       throw new UnauthorizedException();
@@ -122,6 +125,8 @@ export class UserService {
       roleChanged = newRoleId !== user.roleId;
       if (roleChanged) {
         user.roleId = newRoleId;
+        // The loaded relation takes precedence over roleId on save
+        user.role = { id: newRoleId, slug: newRoleSlug } as Role;
       }
     }
 
@@ -151,21 +156,14 @@ export class UserService {
       newPermission: permissionChanged ? newPermission : undefined,
     });
 
-    if (roleChanged && newRoleSlug) {
-      savedUser.role = {
-        id: savedUser.roleId,
-        slug: newRoleSlug,
-      } as Role;
-    }
-
     return plainToInstance(UserDTO, savedUser, { excludeExtraneousValues: true });
   }
-  async delete(userId: number): Promise<void> {
+  async delete(userId: number, actorId: number): Promise<void> {
     const user = await this.userRepository.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found.');
     }
-    await this.userRepository.deleteUser(userId);
+    await this.userRepository.deleteUser(userId, actorId);
   }
 
   public async getUsers(
@@ -196,49 +194,73 @@ export class UserService {
     });
   }
 
-  async findById(id: number): Promise<User> {
+  async findById(id: number): Promise<UserDetailDTO> {
     const user = await this.userRepository.getOrmRepository().findOne({ where: { id: id } });
     if (!user) {
       throw new NotFoundException('User not found.');
     }
-    return user;
+    return plainToInstance(UserDetailDTO, user, { excludeExtraneousValues: true });
   }
 
   async findByUsername(username: string): Promise<User | null> {
     return this.userRepository.getOrmRepository().findOne({ where: { username: username } });
   }
 
+  /** Creating with the username of a soft-deleted user recovers that user, with the new data. */
   async createUser(
     securityContext: AuthenticatedUser,
     userCreateDto: CreateUserDto,
   ): Promise<UserDTO> {
+    // Only active users conflict
     await this.validateUniqueUserConflicts(userCreateDto, {
       ccNumber: userCreateDto.ccNumber,
       username: userCreateDto.username,
     });
 
-    const user = new User();
+    const deleted = await this.userRepository.getOrmRepository().findOne({
+      where: { username: equalsIgnoringCase(userCreateDto.username) },
+      withDeleted: true,
+    });
+
+    const user = deleted ?? new User();
+    const roleId = this.roleService.getRoleIdBySlug(userCreateDto.role as RoleSlug);
     user.username = userCreateDto.username;
     user.password = await generatePasswordHash(userCreateDto.password);
-
-    user.ccNumber = userCreateDto.ccNumber ?? null;
-    user.roleId = this.roleService.getRoleIdBySlug(userCreateDto.role as RoleSlug);
+    user.ccNumber = userCreateDto.ccNumber ?? user.ccNumber ?? null;
+    user.roleId = roleId;
+    user.role = { id: roleId, slug: userCreateDto.role } as Role;
+    // A new hash also keeps the tokens issued before the removal invalid
     user.uniqueHash = createRandomUniqueHash();
-    user.createdById = securityContext.id;
     user.permission = userCreateDto.permission as unknown as PermissionLevel;
-    const savedUser = await this.userRepository.createUser(
-      user,
-      userCreateDto.role,
-      userCreateDto.permission,
-    );
+
+    let savedUser: User;
+    if (deleted) {
+      user.updatedById = securityContext.id;
+      savedUser = await this.userRepository.recoverUser(user, userCreateDto.role, user.permission);
+    } else {
+      user.createdById = securityContext.id;
+      savedUser = await this.userRepository.createUser(user, userCreateDto.role, user.permission);
+    }
 
     return plainToInstance(UserDTO, savedUser, { excludeExtraneousValues: true });
   }
-  async restoreUser(id: number): Promise<void> {
-    const result = await this.userRepository.getOrmRepository().restore({ id: id });
-    if (result.affected === 0) {
-      throw new NotFoundException();
+
+  /** Websites and teams are not given back: they were removed with the user. */
+  async restoreUser(id: number, actorId: number): Promise<void> {
+    const user = await this.userRepository
+      .getOrmRepository()
+      .findOne({ where: { id }, withDeleted: true });
+    if (!user?.deletedAt) {
+      throw new NotFoundException('Deleted user not found.');
     }
+
+    user.uniqueHash = createRandomUniqueHash();
+    user.updatedById = actorId;
+    await this.userRepository.recoverUser(
+      user,
+      this.roleService.getSlugByRoleId(user.roleId),
+      user.permission,
+    );
   }
 
   private async validateUniqueness(userId: number, dto: UpdateUserDto): Promise<void> {
@@ -269,7 +291,9 @@ export class UserService {
 
     const hasCcConflict =
       criteria.ccNumber && conflictingUsers.some((u) => u.ccNumber === criteria.ccNumber);
-    const hasUsernameConflict = conflictingUsers.some((u) => u.username === criteria.username);
+    const hasUsernameConflict = conflictingUsers.some(
+      (u) => u.username.toLowerCase() === criteria.username.toLowerCase(),
+    );
 
     if (hasCcConflict) {
       conflicts['ccNumber'] = 'A user with the provided citizen card number already exists.';

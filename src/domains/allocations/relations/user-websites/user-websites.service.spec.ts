@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { NotFoundException } from '@nestjs/common';
-import { FindOperator, In } from 'typeorm';
+import { FindOperator, In, IsNull } from 'typeorm';
 import { UserWebsitesService } from './user-websites.service';
 import { UserWebsite } from './user-websites.entity';
 import { User } from 'src/domains/identity/user/user.entity';
@@ -10,6 +10,13 @@ import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AuthorizationEvent, PermissionKey } from 'src/core/authorization/queue/payload.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
+import {
+  attachWebsitesToMonitorContext,
+  detachOrphanWebsitesFromMonitorContext,
+} from '../website-monitor-context.sync';
+
+// Keeps the MONITOR context in step with the assignments, with queries of its own
+jest.mock('../website-monitor-context.sync');
 
 describe('UserWebsitesService', () => {
   let service: UserWebsitesService;
@@ -124,12 +131,21 @@ describe('UserWebsitesService', () => {
 
   describe('updateUserWebsites', () => {
     describe('Happy path', () => {
+      it('should keep the MONITOR context in step with what was added and removed', async () => {
+        assignedWebsiteIds = [2];
+
+        await update([5], [2]);
+
+        expect(attachWebsitesToMonitorContext).toHaveBeenCalledWith(mockManager, [5]);
+        expect(detachOrphanWebsitesFromMonitorContext).toHaveBeenCalledWith(mockManager, [2]);
+      });
+
       it('should add websites to a user', async () => {
         await update([2, 3, 4], []);
 
         expect(mockManager.transaction).toHaveBeenCalledTimes(1);
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.find).toHaveBeenCalledWith({
@@ -205,7 +221,11 @@ describe('UserWebsitesService', () => {
       it('should look up the user inside the transaction', async () => {
         await update([], []);
 
-        expect(mockUserRepo.findOne).toHaveBeenCalledWith({ where: { id: userId } });
+        expect(mockUserRepo.findOne).toHaveBeenCalledWith({
+          where: { id: userId },
+          lock: { mode: 'pessimistic_read' },
+          loadEagerRelations: false,
+        });
       });
 
       it('should throw NotFoundException when the user does not exist', async () => {
@@ -246,7 +266,7 @@ describe('UserWebsitesService', () => {
         await update([2, 3, 2, 3, 4], []);
 
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 3, 4]) },
+          where: { id: In([2, 3, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.save).toHaveBeenCalledWith([
@@ -280,7 +300,7 @@ describe('UserWebsitesService', () => {
           websiteId: In([5]),
         });
         expect(mockWebsiteRepo.find).toHaveBeenCalledWith({
-          where: { id: In([2, 4]) },
+          where: { id: In([2, 4]), deletedAt: IsNull() },
           select: ['id'],
         });
         expect(mockUserWebsiteRepo.save).toHaveBeenCalledWith([

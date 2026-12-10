@@ -10,13 +10,14 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { DataSource } from 'typeorm';
 import { Queue } from 'bullmq';
 import { EvaluationInitiator } from '../../contracts/evaluation-initiator.contract';
-import { EvaluationTriggerType } from '../../dto/evaluation-trigger.dto';
-import { EvaluationInitiatorRegistry } from '../../registries/evaluation-initiator.registry';
+import { EvaluationTriggerType } from '../../dto/request/evaluation-trigger.dto';
+import { EvaluationInitiatorRegistry } from './evaluation-initiator.registry';
 import { RoleSlug, SecurityContext } from '@core/authentication/interfaces/types';
 import { FgaService } from 'src/core/authorization/fga.service';
 import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EvaluationJobData } from '../../types';
 import { PageStatus } from 'src/domains/inventory/page/page-contexts.entity';
+import { notBeingEvaluated, notStartedSince, withoutLiveJob } from '../../queue/running-pages';
 
 const FGA_BATCH_LIMIT = 50;
 const DB_CHUNK_SIZE = 500;
@@ -27,6 +28,9 @@ interface PageDispatchMetadata {
   website_id: number;
   institution_id: number;
   directories_ids: number[];
+  page_status: PageStatus;
+  /** Database time at which it was selected */
+  selected_at: Date;
 }
 
 @Injectable()
@@ -110,25 +114,30 @@ export class PageEvaluationInitiationStrategy implements EvaluationInitiator, On
     for (let i = 0; i < allowedPageIds.length; i += DB_CHUNK_SIZE) {
       const chunkIds = allowedPageIds.slice(i, i + DB_CHUNK_SIZE);
 
-      const pagesToProcess: PageDispatchMetadata[] = await this.dataSource.query(
+      const candidates: PageDispatchMetadata[] = await this.dataSource.query(
         `
         SELECT 
           pc.page_id, 
           p.url, 
           p.website_id, 
           w.institution_id, 
-          w.directories_ids
+          w.directories_ids,
+          pc.page_status,
+          NOW() AS selected_at
         FROM page_contexts pc
         INNER JOIN pages p ON p.id = pc.page_id
         INNER JOIN v_institution_websites w ON w.website_id = p.website_id
         WHERE pc.context_id = $1
           AND pc.page_id = ANY($2::int[])
+          AND p.deleted_at IS NULL
+          AND p.archived_at IS NULL
           AND pc.page_status != $3::page_status_enum
-          AND pc.page_status != $4::page_status_enum
+          AND ${notBeingEvaluated('pc.')}
         ORDER BY pc.page_id ASC;
         `,
-        [contextId, chunkIds, PageStatus.RUNNING, PageStatus.QUEUED],
+        [contextId, chunkIds, PageStatus.QUEUED],
       );
+      const pagesToProcess = await withoutLiveJob(targetQueue, contextId, candidates);
 
       if (!pagesToProcess.length) {
         continue;
@@ -170,9 +179,11 @@ export class PageEvaluationInitiationStrategy implements EvaluationInitiator, On
           UPDATE page_contexts pc
           SET page_status = $1::page_status_enum
           WHERE context_id = $2
-            AND page_id = ANY($3::int[]);
+            AND page_id = ANY($3::int[])
+            -- A worker may have started, or even finished, meanwhile
+            AND ${notStartedSince('$4')};
           `,
-          [PageStatus.QUEUED, contextId, successfullyEnqueuedIds],
+          [PageStatus.QUEUED, contextId, successfullyEnqueuedIds, pagesToProcess[0].selected_at],
         );
 
         totalEnqueued += successfullyEnqueuedIds.length;

@@ -1,29 +1,30 @@
-graph TD
-    %% Subgrafos Semânticos
-    subgraph Execution ["Execution Pipeline"]
-        Creation[CREATED] --> Processing((PROCESSING))
-    end
+stateDiagram-v2
+    [*] --> PENDING: crawl requested
+    PENDING --> PROCESSING: a worker starts it
+    PROCESSING --> COMPLETED: pages found and saved
+    PROCESSING --> FAILED: last attempt fails
+    PROCESSING --> FAILED: stuck, replaced by a new crawl
+    PENDING --> FAILED: job lost, replaced by a new crawl
+    COMPLETED --> Removed: deleted by a user
+    FAILED --> Removed: deleted by a user
+    PENDING --> Removed: deleted by a user
+    Removed --> [*]
 
-    subgraph Resolution ["Resolution & Ingestion"]
-        Completed[COMPLETED] --> Imported((IMPORTED))
-    end
+    note right of PENDING
+        Removed websites are not crawled.
+        A website is not crawled again while its job is in the queue,
+        or while a crawl started less than 10 minutes ago.
+    end note
 
-    subgraph FaultHandling ["Error Recovery & Deadlock"]
-        Failed((FAILED))
-        Cancelled((CANCELLED))
-    end
+    note right of COMPLETED
+        Import copies the pages to the website.
+        It does not change the status.
+        Pages that already exist get the context of the user,
+        and removed ones are restored.
+    end note
 
-    Deleted([DELETED])
-
-    %% Happy Path
-    Processing --> |Pipeline Succeeded| Completed
-    Imported --> |Manual Purge / Retention Policy| Deleted
-
-    %% Retry & Failure Loops
-    Processing --> |Non-recoverable Error / URLs Missing| Failed
-    Failed --> |Retry Attempt <= 3| Processing
-    Failed --> |Max Retries Exceeded| Deleted
-
-    %% Abort Path
-    Processing --> |User Cancelled| Cancelled
-    Cancelled --> |Purge Record| Deleted
+    note left of Removed
+        Import and removal are limited to crawls of the context
+        of the user, on websites the user can manage or edit.
+        Removing a website also removes its crawls.
+    end note

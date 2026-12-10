@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { CrawlerStatus, CrawlerWebsite } from './entities/crawler-website.entity';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
 import { FilterMap, SortingMap } from 'src/common/repositories/base.repository';
@@ -13,6 +13,8 @@ import { CrawlerPage } from '../crawler-page/crawler-page.entity';
 import xxhash from 'xxhash-wasm';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { CRAWLER_WEBSITE_CONTEXT_METADATA_CONFIG } from './crawler-website.constants';
+
+const OPEN_STATUSES = [CrawlerStatus.PENDING, CrawlerStatus.PROCESSING];
 
 export interface WebsiteCrawlerFilter extends BaseFilter {
   id: number;
@@ -73,7 +75,7 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
   public async getWebsitesIdsByTags(tagIds: number[]): Promise<{ id: number; base_url: string }[]> {
     const results = await this.dataSource.query<{ id: number; base_url: string }[]>(
       `
-      SELECT id,base_url FROM websites WHERE id IN
+      SELECT id,base_url FROM websites WHERE deleted_at IS NULL AND id IN
       (SELECT website_id FROM 
       website_tags WHERE tag_id = ANY($1))`,
       [tagIds],
@@ -138,20 +140,44 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
       const savedChunk = await this.ormRepo.save(chunk, { chunk: CHUNK_SIZE });
       savedResults.push(...savedChunk);
 
-      const contextValues = savedChunk.map((entity) => ({
-        context_id: contextId,
-        crawler_id: entity.id,
-      }));
-
-      await this.ormRepo.manager
-        .createQueryBuilder()
-        .insert()
-        .into('crawler_websites_contexts')
-        .values(contextValues)
-        .execute();
+      // The columns are written out: with only the table name, what the query builder takes the
+      // keys for depends on the entity being registered, which it is not in this module
+      await this.ormRepo.manager.query(
+        `INSERT INTO crawler_websites_contexts (context_id, crawler_id)
+         SELECT $1, unnest($2::int[])`,
+        [contextId, savedChunk.map((entity) => entity.id)],
+      );
     }
 
     return savedResults;
+  }
+
+  /** Crawls of these websites, in the context of the user, that have not finished. */
+  public async findOpenCrawls(
+    websiteIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<CrawlerWebsite[]> {
+    return this.ormRepo
+      .createQueryBuilder(this.alias)
+      .innerJoin(
+        'crawler_websites_contexts',
+        'cwc',
+        `cwc.crawler_id = ${this.alias}.id AND cwc.context_id = :contextId`,
+        { contextId: securityContext.user.context.id },
+      )
+      .where(`${this.alias}.websiteId IN (:...websiteIds)`, { websiteIds })
+      .andWhere(`${this.alias}.status IN (:...open)`, { open: OPEN_STATUSES })
+      .getMany();
+  }
+
+  /** Gives up on crawls that have not finished. */
+  public async failOpenCrawls(crawlerIds: number[]): Promise<void> {
+    if (!crawlerIds.length) return;
+
+    await this.ormRepo.update(
+      { id: In(crawlerIds), status: In(OPEN_STATUSES) },
+      { status: CrawlerStatus.FAILED },
+    );
   }
 
   async saveWebsiteCrawl(crawlerId: number, urls: string[]): Promise<CrawlerWebsite> {
@@ -178,96 +204,62 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
     });
   }
 
-  async importCrawlers(crawlerIds: number[], securityContext: SecurityContext): Promise<void> {
-    if (!crawlerIds || crawlerIds.length === 0) {
-      return;
-    }
-
+  /** The pages found by the given crawls of the context of the user. */
+  public async findCrawledPages(
+    crawlerIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<{ websiteId: number; url: string }[]> {
     const contextId = getContextIdByRole(securityContext.user.role_slug);
     if (!contextId) {
       throw new BadRequestException('User role does not have an associated context');
     }
 
-    const crawlerPages = await this.ormRepo
-      .createQueryBuilder()
-      .from('crawler_websites', 'cw')
-      .select('cw.id', 'crawlerWebsiteId')
-      .addSelect('cw.website_id', 'websiteId')
-      .addSelect('cp.url', 'url')
-      .addSelect('cp.url_hash', 'urlHash')
-      .where('cw.id IN (:...crawlerIds)', { crawlerIds })
-      .innerJoin('crawler_pages', 'cp', 'cp.crawler_website_id = cw.id')
+    return (
+      this.ormRepo
+        .createQueryBuilder()
+        .from('crawler_websites', 'cw')
+        .select('cw.website_id', 'websiteId')
+        .addSelect('cp.url', 'url')
+        .where('cw.id IN (:...crawlerIds)', { crawlerIds })
+        .innerJoin('crawler_pages', 'cp', 'cp.crawler_website_id = cw.id')
+        //  website may have been removed after the crawl
+        .innerJoin('websites', 'w', 'w.id = cw.website_id AND w.deleted_at IS NULL')
+        .innerJoin(
+          'crawler_websites_contexts',
+          'cwc',
+          'cwc.crawler_id = cw.id AND cwc.context_id = :contextId',
+          { contextId },
+        )
+        .getRawMany()
+    );
+  }
+
+  /** Among the given crawls, those of the context of the user. */
+  public async findCrawlersOfContext(
+    crawlerWebsiteIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<{ id: number; websiteId: number }[]> {
+    const contextId = getContextIdByRole(securityContext.user.role_slug);
+    if (!contextId) {
+      throw new BadRequestException('User role does not have an associated context');
+    }
+
+    return this.ormRepo
+      .createQueryBuilder(this.alias)
+      .select([`${this.alias}.id`, `${this.alias}.websiteId`])
       .innerJoin(
         'crawler_websites_contexts',
         'cwc',
-        'cwc.crawler_id = cw.id AND cwc.context_id = :contextId',
+        `cwc.crawler_id = ${this.alias}.id AND cwc.context_id = :contextId`,
         { contextId },
       )
-      .getRawMany();
-
-    const pagesInserts = crawlerPages.map((page) => ({
-      websiteId: page.websiteId,
-      url: page.url,
-      urlHash: page.urlHash,
-    }));
-
-    await this.runInTransaction(async (queryRunner) => {
-      if (pagesInserts.length > 0) {
-        const result = await queryRunner.manager
-          .createQueryBuilder()
-          .insert()
-          .into('pages')
-          .values(pagesInserts)
-          .orIgnore()
-          .returning('id')
-          .returning('id')
-          .execute();
-
-        const pageContextInserts = result.raw.map((row) => ({
-          pageId: row.id,
-          contextId: securityContext.user.context.id,
-        }));
-
-        if (pageContextInserts.length > 0) {
-          await queryRunner.manager
-            .createQueryBuilder()
-            .insert()
-            .into('page_contexts')
-            .values(pageContextInserts)
-            .orIgnore()
-            .execute();
-        }
-      }
-    });
+      .where(`${this.alias}.id IN (:...crawlerWebsiteIds)`, { crawlerWebsiteIds })
+      .getMany();
   }
 
-  public async deleteCrawlers(
-    crawlerWebsiteIds: number[],
-    securityContext: SecurityContext,
-  ): Promise<boolean> {
-    if (!crawlerWebsiteIds?.length) {
-      return false;
-    }
+  public async deleteCrawlers(crawlerWebsiteIds: number[]): Promise<void> {
+    if (!crawlerWebsiteIds.length) return;
 
-    const contextId = getContextIdByRole(securityContext.user.role_slug);
-    if (!contextId) {
-      throw new BadRequestException('User role does not have an associated context');
-    }
-
-    const result = await this.ormRepo
-      .createQueryBuilder()
-      .delete()
-      .where('id IN (:...crawlerWebsiteIds)', { crawlerWebsiteIds })
-      .andWhere(
-        `EXISTS (` +
-          `SELECT 1 FROM crawler_websites_contexts cwc ` +
-          `WHERE cwc.crawler_id IN (:...crawlerWebsiteIds) ` +
-          `AND cwc.context_id = :contextId` +
-          `)`,
-        { contextId, crawlerWebsiteIds },
-      )
-      .execute();
-
-    return (result.affected ?? 0) > 0;
+    await this.ormRepo.delete(crawlerWebsiteIds);
   }
 }

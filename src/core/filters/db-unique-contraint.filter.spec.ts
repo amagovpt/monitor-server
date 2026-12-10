@@ -7,9 +7,9 @@ import { DataSource } from 'typeorm';
 import { DbConstraintExceptionFilter } from './db-unique-contraint.filter';
 
 jest.mock('./db-unique-constraints.type', () => ({
-  DbUniqueConstraint: { EMAIL: 'email' },
   UNIQUE_CONSTRAINT_MAPPINGS: {
-    email: { property: 'email', message: 'Email already in use' },
+    users: { email: { property: 'email', message: 'Email already in use' } },
+    posts: { title: { property: 'title', message: 'Title already in use' } },
   },
 }));
 
@@ -99,6 +99,29 @@ describe('DbConstraintExceptionFilter (Postgres + Testcontainers)', () => {
       message: 'Duplicate key value violates unique constraint',
       errors: { email: 'Email already in use' },
     });
+  });
+
+  it('maps indexes on expressions', async () => {
+    await dataSource.query('CREATE UNIQUE INDEX uq_lower ON posts (LOWER(title))');
+    await exec('INSERT INTO users (email) VALUES ($1)', ['a@a.com']).expect(201);
+    const post = (title: string) =>
+      exec('INSERT INTO posts (user_id, title) VALUES (1, $1)', [title]);
+    await post('Hello').expect(201);
+
+    const res = await post('HELLO').expect(409);
+
+    expect(res.body.errors).toEqual({ title: 'Title already in use' });
+    await dataSource.query('DROP INDEX uq_lower');
+  });
+
+  it('only uses the mappings of the violated table, ignoring the value', async () => {
+    await dataSource.query('CREATE TABLE tags (title TEXT UNIQUE)');
+    await exec('INSERT INTO tags (title) VALUES ($1)', ['email']).expect(201);
+
+    const res = await exec('INSERT INTO tags (title) VALUES ($1)', ['email']).expect(409);
+
+    expect(res.body.errors).toEqual({});
+    await dataSource.query('DROP TABLE tags');
   });
 
   it('returns 400 with the constraint name on FOREIGN KEY violations', async () => {

@@ -1,44 +1,36 @@
 graph TD
-    %% Actors
-    User((Administrator))
-    MyMonitorUser((MyMonitor User))
-    StudyMonitorUser((StudyMonitor User))
-    Observatory((Observatory Analytics Dashboard))
+    Users((AMS and MyMonitor users))
+    Extension[AccessMonitor Extension]
+    Web[Target Websites]
+    Observatory((Observatory Dashboard))
 
-    subgraph Monitor_System [Monitor Server System]
-        API_SVC[API Service Container - NestJS]
-        Worker_Svc[Evaluation Worker Container]
-        Batch_Svc[Batch Processor Container]
-        AuthZ[OpenFGA Container]
-        
-        subgraph Data_Storage [Data Storage]
-            BullMQ[(Redis: BullMQ Jobs)]
-            Stream[(Redis: Streams Buffer)]
-            ClickHouse[(ClickHouse Database)]
-            MYSQL[(PostgreSQL Database)]
-            FGA_DB[(OpenFGA MySQL Database)]
-        end
+    subgraph System [Monitor Server System]
+        API["monitor-server (NestJS): API, SSE, crons, crawlers, page extractors, ClickHouse consumer"]
+        Worker["monitor-evaluations: evaluation and upload workers"]
+        FGA[OpenFGA]
+        Jobs[(Redis: BullMQ)]
+        Stream[(Redis Stream)]
+        PG[(PostgreSQL)]
+        CH[(ClickHouse)]
+        S3[(S3)]
+        Cache[(Redis Cache)]
     end
 
-    %% Technical Flows
-    User -->|HTTPS/REST| API_SVC
-    MyMonitorUser -->|HTTPS/REST| API_SVC
-    StudyMonitorUser -->|HTTPS/REST| API_SVC
-    Observatory -->|HTTPS/REST| API_SVC
-    
-    %% Authorization
-    API_SVC -->|Check Permissions| AuthZ
-    AuthZ -->|Read Tuples| FGA_DB
-    
-    %% Job vs Stream Flows
-    API_SVC -->|Enqueue Task| BullMQ
-    BullMQ -->|Process Job| Worker_Svc
-    Worker_Svc -->|Publish Log| Stream
-    
-    %% Analytical Processing
-    Stream -->|Consumes from Stream| Batch_Svc
-    Batch_Svc -->|Bulk Insert| ClickHouse
-    Batch_Svc -->|ACK| Stream
-    
-    API_SVC -->|CRUD Operations| MYSQL
-    API_SVC -->|OLAP Queries| ClickHouse
+    Users -->|HTTPS/REST and SSE| API
+    Observatory -->|Public aggregated statistics| API
+    Extension -->|Export report file| Users
+    Users -->|AMS: start and finish an upload| API
+    Users -->|AMS: report file, presigned URL| S3
+    API -->|Check permissions| FGA
+    API -->|Read, write and invalidate cache| Cache
+    API -->|CRUD and outbox| PG
+    API -->|Enqueue jobs| Jobs
+    Jobs --> Worker
+    API -->|Crawl| Web
+    Worker -->|Evaluate| Web
+    Worker -->|Evaluations and page status| PG
+    Worker -->|Reports| S3
+    Worker -->|AMS metrics| Stream
+    Stream --> API
+    API -->|Batch insert and OLAP queries| CH
+    API -->|Read and delete reports| S3

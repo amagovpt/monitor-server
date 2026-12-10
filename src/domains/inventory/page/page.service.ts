@@ -1,21 +1,23 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import xxhash from 'xxhash-wasm';
 
-import { Page } from './page.entity';
+import { plainToInstance } from 'class-transformer';
+import { PageDetailDTO } from './dto/response/page-detail.dto';
 import { PageRepository } from './page.repository';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
 import { QueryRequest, PaginationResponse } from 'src/common/repositories/base.repository';
 import type { PageFilter, PageSort, PagePagination } from './types';
 import { CreatePageDto } from './dto/create-page.dto';
 import { ContextEnum } from '../context/context.enum';
-import { PageEvalDTO } from './dto/page-detailed.dto';
+import { PageWithEvaluationDTO } from './dto/response/page-with-evaluation.dto';
 import {
   extractSitemapUrls,
   filterByOrigin,
@@ -24,6 +26,7 @@ import {
 } from './utils/sitemap.utils';
 import { chunkArray } from 'src/common/utils/utils';
 import { Website } from '../website/website.entity';
+import { FgaService } from 'src/core/authorization/fga.service';
 
 @Injectable()
 export class PageService {
@@ -31,11 +34,12 @@ export class PageService {
     private readonly pageRepo: PageRepository,
     @InjectRepository(Website)
     private readonly websiteRepo: Repository<Website>,
+    private readonly fgaService: FgaService,
   ) {}
 
   private async getWebsiteOrigin(websiteId: number): Promise<string> {
     const website = await this.websiteRepo.findOne({
-      where: { id: websiteId },
+      where: { id: websiteId, deletedAt: IsNull() },
       select: { id: true, baseUrl: true },
     });
     if (!website) throw new NotFoundException(`Website ${websiteId} not found`);
@@ -74,7 +78,7 @@ export class PageService {
     queryArgs: QueryRequest<PageFilter, PageSort, PagePagination>,
     contexts: ContextEnum[],
     securityContext: SecurityContext,
-  ): Promise<PaginationResponse<PageEvalDTO>> {
+  ): Promise<PaginationResponse<PageWithEvaluationDTO>> {
     const query = {
       filters: queryArgs.filters || {},
       sortings: queryArgs.sortings || {},
@@ -82,13 +86,21 @@ export class PageService {
       contexts,
       securityContext,
     };
-    return await this.pageRepo.findManyWithLastEvalScore(query);
+    const { data, meta } = await this.pageRepo.findManyWithLastEvalScore(query);
+    return {
+      data: plainToInstance(PageWithEvaluationDTO, data, { excludeExtraneousValues: true }),
+      meta,
+    };
   }
 
-  async create(dto: CreatePageDto, securityContext: SecurityContext): Promise<void> {
+  async create(
+    websiteId: number,
+    dto: CreatePageDto,
+    securityContext: SecurityContext,
+  ): Promise<void> {
     if (dto.pagesUrl.length === 0) return;
 
-    const { urls, invalid, otherOrigin } = await this.filterForWebsite(dto.websiteId, dto.pagesUrl);
+    const { urls, invalid, otherOrigin } = await this.filterForWebsite(websiteId, dto.pagesUrl);
 
     if (invalid > 0 || otherOrigin > 0) {
       throw new BadRequestException(
@@ -96,18 +108,18 @@ export class PageService {
       );
     }
 
-    await this.savePages(dto.websiteId, urls, securityContext);
+    await this.savePages(websiteId, urls, securityContext);
   }
 
   async findPageById(
     websiteId: number,
     id: number,
     securityContext: SecurityContext,
-  ): Promise<Page> {
+  ): Promise<PageDetailDTO> {
     const page = await this.pageRepo.findByPageByWebsiteId(websiteId, id, securityContext);
     if (!page) throw new NotFoundException(`Page with ID ${id} not found`);
 
-    return page;
+    return plainToInstance(PageDetailDTO, page, { excludeExtraneousValues: true });
   }
 
   async changePageContexts(
@@ -120,6 +132,29 @@ export class PageService {
 
   async handlePageRemoval(pageIds: number[], securityContext: SecurityContext): Promise<void> {
     await this.pageRepo.deletePagesWithContextCheck(pageIds, securityContext);
+  }
+
+  /**
+   * Removes pages of a single website. IDs that do not belong to the website
+   * are ignored, since the user's permission is granted per website.
+   */
+  async handleWebsitePageRemoval(
+    websiteId: number,
+    pageIds: number[],
+    securityContext: SecurityContext,
+  ): Promise<void> {
+    const authorizedWebsiteIds = await this.fgaService.filterAuthorizedIds(
+      `user:${securityContext.user.id}`,
+      'website',
+      [websiteId],
+      ['can_manage'],
+    );
+    if (authorizedWebsiteIds.length === 0) {
+      throw new ForbiddenException('User has no authorization to remove pages of this website');
+    }
+
+    const websitePageIds = await this.pageRepo.filterIdsByWebsite(websiteId, pageIds);
+    await this.pageRepo.deletePagesWithContextCheck(websitePageIds, securityContext);
   }
 
   async importPages(
@@ -135,8 +170,9 @@ export class PageService {
     websiteId: number,
     pageId: number,
     securityContext: SecurityContext,
-  ) {
-    await this.pageRepo.toggleObservatoryStatus(websiteId, pageId, securityContext);
+  ): Promise<void> {
+    const toggled = await this.pageRepo.toggleObservatoryStatus(websiteId, pageId, securityContext);
+    if (!toggled) throw new NotFoundException(`Page with ID ${pageId} not found`);
   }
 
   async createFromSitemap(

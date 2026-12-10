@@ -8,10 +8,12 @@ import {
 
 import { ResourceRegistryHandlers } from 'src/domains/audit-engine/evaluation/queue/payload.types';
 import { ResourcePublishEventOptions } from 'src/domains/audit-engine/evaluation/queue/payload.types';
+import { UploadPublishEventOptions } from 'src/domains/audit-engine/evaluation-upload/events/upload-event.types';
 
 export type PublishEventOptions =
   | PublishEventAuthOptions<keyof AuthRegistryHandlers>
-  | ResourcePublishEventOptions<keyof ResourceRegistryHandlers>;
+  | ResourcePublishEventOptions<keyof ResourceRegistryHandlers>
+  | UploadPublishEventOptions;
 
 @Injectable()
 export class OutboxService {

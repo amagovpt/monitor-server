@@ -6,6 +6,8 @@ import { Repository } from 'typeorm/repository/Repository.js';
 import { Outbox, OutboxStatus } from 'src/core/outbox/outbox.entity';
 import { AuthorizationRegistry } from '../registry/authorization.registry';
 import { AuthRegistryHandlers } from './payload.types';
+import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
+import { AuthorizationJobSchema } from './job.schemas';
 export interface AuthorizationJobData<T extends keyof AuthRegistryHandlers> {
   outboxId: string;
   action: keyof AuthRegistryHandlers;
@@ -16,26 +18,28 @@ export class AuthorizationWorker extends WorkerHost {
   constructor(
     @InjectRepository(Outbox) private readonly outboxRepository: Repository<Outbox>,
     private readonly registry: AuthorizationRegistry,
+    private readonly logger: AppLoggerService,
   ) {
     super();
+    this.logger.setContext(AuthorizationWorker.name);
   }
 
   async process(
     job: Job<AuthorizationJobData<keyof AuthRegistryHandlers>, any, string>,
   ): Promise<any> {
-    console.log(`Processing job ${job.id} with data:`, JSON.stringify(job.data, null, 2));
+    AuthorizationJobSchema.parse(job.data);
+
+    this.logger.debug(
+      `Processing job ${job.id}: ${job.data.payload.action} (outbox ${job.data.outboxId})`,
+    );
+    await this.outboxRepository.update(job.data.outboxId, {
+      status: OutboxStatus.PROCESSING,
+      startedAt: new Date(),
+    });
     const payload = job.data.payload;
     await this.registry.execute(payload.action, payload);
 
     return { success: true };
-  }
-
-  @OnWorkerEvent('active')
-  async onActive(job: Job) {
-    console.log(`🏃 Job ${job.id} começou a ser processado.`);
-    await this.outboxRepository.update(job.data.outboxId, {
-      status: OutboxStatus.PROCESSING,
-    });
   }
 
   @OnWorkerEvent('completed')
@@ -45,11 +49,12 @@ export class AuthorizationWorker extends WorkerHost {
     });
   }
 
+  /** The message stays processing: the relayer sends it again, or gives up on it. */
   @OnWorkerEvent('failed')
   async onFailed(job: Job, error: Error) {
     console.error(`❌ Job ${job.id} falhou: ${error.message}`);
     await this.outboxRepository.update(job.data.outboxId, {
-      status: OutboxStatus.FAILED,
+      errorReason: error.message,
     });
   }
 }

@@ -1,37 +1,38 @@
 graph TD
-    %% Estilos globais
     classDef db fill:#2d3748,stroke:#4a5568,color:#fff,stroke-width:2px;
     classDef queue fill:#2c5282,stroke:#3182ce,color:#fff,stroke-width:2px;
     classDef worker fill:#744210,stroke:#d69e2e,color:#fff,stroke-width:2px;
-    classDef api fill:#1a365d,stroke:#2b6cb0,color:#fff,stroke-width:2px;
 
-    Client[Client / Frontend] -->|POST /evaluations| API[API Controller & Service]
+    Client[Client / Frontend] -->|"POST /evaluations"| API
+    Cron["Cron: global evaluation, day 14"] --> API
 
-    subgraph Monolith ["monitor-server-v2 (Main App Monolith)"]
-        API -->|Transaction ACID| PG[(PostgreSQL OLTP)]
-        Outbox[Outbox Table & Relay] -->|Polls & Dispatches| PG
-        
-        %% Ingestor interno na app principal
-        Stream[(Redis Stream Buffer)]:::queue -->|Batch Sealing / Timeout| Batch[Batch Ingestion Worker]
-        Batch -->|Insert w/ Dedup Token| CH[(ClickHouse OLAP)]:::db
+    subgraph Server ["monitor-server"]
+        API[Initiation strategies]
+        Extractors[Page extractors]:::worker
+        Consumer[EvaluationConsumer]:::worker
+        Listeners[Queue listeners and SSE]
+        Cleanup[Outbox relayer and cleanup]:::worker
     end
 
-    Outbox -->|Deterministic jobId| BullMQ[(BullMQ / Redis Queue)]:::queue
+    API -->|"website jobs"| Dispatch[(Page dispatch queues)]:::queue
+    API -->|"page jobs, PAGE trigger"| Eval[(Evaluation queues)]:::queue
+    Dispatch --> Extractors
+    Extractors -->|"page jobs"| Eval
 
-    subgraph WorkerCluster ["Isolated Evaluation Worker Microservice (1 to N Containers)"]
-        BullMQ -->|Distributes Jobs| W1[Worker Instance A]:::worker
-        BullMQ -->|Distributes Jobs| W2[Worker Instance B]:::worker
-        BullMQ -->|Distributes Jobs| WN[Worker Instance N]:::worker
-        
-        W1 -->|Uploads Artifact| S3[(S3 Object Storage)]:::db
-        W2 -->|Uploads Artifact| S3
-        WN -->|Uploads Artifact| S3
-        
-        W1 -->|Updates Status = COMPLETED| PG
-        W2 -->|Updates Status = COMPLETED| PG
-        WN -->|Updates Status = COMPLETED| PG
-        
-        W1 -->|XADD Metrics Payload| Stream
-        W2 -->|XADD Metrics Payload| Stream
-        WN -->|XADD Metrics Payload| Stream
+    subgraph Workers ["monitor-evaluations, 1 to N containers"]
+        W[Public, private and quarterly workers]:::worker
     end
+
+    Eval --> W
+    W -->|"files"| S3[(S3)]:::db
+    W -->|"evaluation and page status"| PG[(PostgreSQL)]:::db
+    W -->|"AMS metrics"| Stream[(Redis Stream)]:::queue
+    Stream --> Consumer
+    Consumer --> CH[(ClickHouse)]:::db
+
+    Eval -.->|"queue events, not the quarterly one"| Listeners
+    Listeners --> Client
+
+    PG -->|"outbox"| Cleanup
+    Cleanup --> S3
+    Cleanup --> CH

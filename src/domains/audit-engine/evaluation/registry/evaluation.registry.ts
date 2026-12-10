@@ -7,8 +7,12 @@ import {
 import { ACTION_REGISTRY } from './registry.keys';
 import { CLICKHOUSE_CLIENT } from 'src/core/clickhouse/clickhouse.constants';
 import { ClickHouseClient } from '@clickhouse/client';
-import { EVALUATION_DELETE_QUERY } from '../queries/evaluation-delete.queries';
+import {
+  EVALUATION_DELETE_QUERY,
+  FROZEN_EVALUATION_DELETE_QUERIES,
+} from '../queries/evaluation-delete.queries';
 import { EvaluationStorage } from '../contracts/evaluation-storage.contract';
+import { QuarterClosureService } from '../closure/quarter-closure.service';
 import type { EvaluationIdentifier } from '../types';
 @Injectable()
 export class EvaluationRegistry {
@@ -16,6 +20,7 @@ export class EvaluationRegistry {
     @Inject(CLICKHOUSE_CLIENT) private readonly clickHouseClient: ClickHouseClient,
     @Inject(EvaluationStorage)
     private readonly evaluationStore: EvaluationStorage,
+    private readonly quarterClosure: QuarterClosureService,
   ) {}
 
   private readonly registry: {
@@ -30,9 +35,20 @@ export class EvaluationRegistry {
         pageId: payload.pageId,
         evaluationDate: payload.evaluationDate,
       };
-      await this.evaluationStore.delete(evaluationIdentifier);
+      await this.evaluationStore.delete(evaluationIdentifier, payload.storageKeys);
       // delete from ClickHouse related to the evaluation
-      await this.clickHouseClient.query({
+      if (payload.frozen) {
+        const query_params = {
+          evaluationId: payload.resourceId,
+          websiteId: payload.websiteId,
+          pageId: payload.pageId,
+        };
+        for (const query of FROZEN_EVALUATION_DELETE_QUERIES) {
+          await this.clickHouseClient.command({ query, query_params });
+        }
+        return;
+      }
+      await this.clickHouseClient.command({
         query: EVALUATION_DELETE_QUERY,
         query_params: {
           evaluationId: payload.resourceId,
@@ -42,11 +58,7 @@ export class EvaluationRegistry {
     [ACTION_REGISTRY.EVALUATION_REPORT]: async (
       payload: EvaluationReportPayload,
     ): Promise<void> => {
-      return;
-      // get all evaluations related to the evaluationQuarterId marked to be saved
-      // freeze the evaluations related to the evaluationQuarterId and change status
-      // migrate all records of these evaluations from evaluations_temp to evaluations in clickhouse
-      // apagar as avaliações e storage delas e artifactos de evaluations não escolhidas para guardar
+      await this.quarterClosure.close(payload.evaluationQuarterId);
     },
   };
 
@@ -55,8 +67,7 @@ export class EvaluationRegistry {
     payload: ResourceRegistryHandlers[K],
   ): Promise<void> {
     const handler = this.registry[type as keyof typeof this.registry] as
-      | ((payload: ResourceRegistryHandlers[K]) => Promise<void>)
-      | undefined;
+      ((payload: ResourceRegistryHandlers[K]) => Promise<void>) | undefined;
     if (!handler) throw new Error(`No handler for resource: ${type}`);
     await handler(payload);
   }

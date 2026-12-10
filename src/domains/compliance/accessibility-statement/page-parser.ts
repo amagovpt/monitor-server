@@ -9,10 +9,10 @@ import {
   SEAL,
   SELECTORS,
   USER,
-} from "./contants";
+} from './contants';
 
-const htmlparser2 = require("htmlparser2");
-const CSSselect = require("css-select");
+import * as htmlparser2 from 'htmlparser2';
+import * as CSSselect from 'css-select';
 export class PageParser {
   public urls = new Array<string>();
   private dom: any;
@@ -22,23 +22,20 @@ export class PageParser {
   }
 
   public verifyAccessiblityPossibleStatement(url: string): boolean {
-    return (
-      url.includes("/acessibilidade") ||
-      this.verifyAccessiblityPossibleStatementTitle()
-    );
+    return url.includes('/acessibilidade') || this.verifyAccessiblityPossibleStatementTitle();
   }
 
   public verifyAccessiblityPossibleStatementTitle(): boolean {
-    const title = CSSselect.selectOne("title", this.dom);
-    const h1 = CSSselect.selectOne("h1", this.dom);
+    const title = CSSselect.selectOne('title', this.dom);
+    const h1 = CSSselect.selectOne('h1', this.dom);
     let result = false;
     if (h1) {
       const text = this.getText(h1).toLowerCase();
-      result = text.includes("acessibilidade") && text.includes("declaração");
+      result = text.includes('acessibilidade') && text.includes('declaração');
     }
     if (!result && title && title.data) {
       const text = this.getText(title).toLowerCase();
-      result = text.includes("acessibilidade") && text.includes("declaração");
+      result = text.includes('acessibilidade') && text.includes('declaração');
     }
     return result;
   }
@@ -111,17 +108,17 @@ export class PageParser {
     const selector = procedureJson.selector;
     const element = CSSselect.selectOne(selector, this.dom);
     if (!element) return [];
-    const list = CSSselect.selectOne("ol", element);
+    const list = CSSselect.selectOne('ol', element);
     const listElements = list.children;
     const data = procedureJson.data;
     return listElements.flatMap((li) => {
-      if (li.name === "li") return this.processProcedureElement(data, li);
+      if (li.name === 'li') return this.processProcedureElement(data, li);
       else return [];
     });
   }
   private processProcedureElement(data, element) {
     const Date = this.getDateProcedure(element);
-    const link = CSSselect.selectOne("a", element);
+    const link = CSSselect.selectOne('a', element);
     const Url = link.attribs.href;
     const Title = this.getText(link);
     const otherData = this.getOtherProcedureData(element, data);
@@ -129,16 +126,16 @@ export class PageParser {
   }
 
   private getOtherProcedureData(element, data) {
-    const list = CSSselect.selectOne("ul", element);
+    const list = CSSselect.selectOne('ul', element);
     const listElements = list.children;
     const result = {};
     listElements.flatMap((li) => {
       const text = this.getText(li);
       if (text && text.trim()) {
-        const splittedText = text.split(":");
+        const splittedText = text.split(':');
         const attName = splittedText[0];
         let content = splittedText[1];
-        if (attName === "Amostra") content = content.replace(/[^\d]/g, "");
+        if (attName === 'Amostra') content = content.replace(/[^\d]/g, '');
         result[data[attName]] = content;
       } else return [];
     });
@@ -161,8 +158,8 @@ export class PageParser {
 
   private getText(element: any): string {
     const children = element.children;
-    let text = "";
-    if (element.type === "text") text = text + element.data;
+    let text = '';
+    if (element.type === 'text') text = text + element.data;
     children?.map((child) => {
       text = text + this.getTextRecursion(child);
     });
@@ -170,15 +167,15 @@ export class PageParser {
   }
   private getTextAux(element: any): string {
     const children = element.children;
-    let text = "";
+    let text = '';
     children?.map((child) => {
       text = text + this.getTextRecursion(child);
     });
     return text;
   }
   private getTextRecursion(child) {
-    let text = "";
-    if (child.type === "text") text = text + child.data;
+    let text = '';
+    if (child.type === 'text') text = text + child.data;
     text = text + this.getTextAux(child);
     return text;
   }
@@ -188,7 +185,7 @@ export class PageParser {
     const contacts: any = [];
     children?.map((element, index) => {
       const name = element.name;
-      if (name === "dd") {
+      if (name === 'dd') {
         const previousElement = children[index - 1];
         const previousElementText = this.getText(previousElement);
         const elementText = this.getText(element);

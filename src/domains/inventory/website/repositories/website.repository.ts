@@ -1,30 +1,23 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { SecurityContext } from 'src/core/authorization/SecurityContext';
-import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
-import {
-  FilterMap,
-  QueryRequest,
-  PaginationResponse,
-  SortingMap,
-} from 'src/common/repositories/base.repository';
-import { Website } from '../website.entity';
-import {
-  WebsiteFilter,
-  WebsiteSort,
-  WebsitePagination,
-  WebsiteQueryRequest,
-  WebsiteWithAvgScore,
-} from '../types';
+import { Brackets, IsNull, Not, QueryRunner, Repository, SelectQueryBuilder } from 'typeorm';
+import { FilterMap, PaginationResponse, SortingMap } from 'src/common/repositories/base.repository';
+import { toCanonicalBaseUrl, Website } from '../website.entity';
+import { WebsiteFilter, WebsiteSort, WebsitePagination, WebsiteQueryRequest } from '../types';
+import { WebsiteWithScoreDTO } from '../dto/response/website-with-score.dto';
+import { WebsiteDetailDTO } from '../dto/response/website-detail.dto';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ContextEnum, ContextMapByRole } from '../../context/context.enum';
+import { ContextEnum, ContextMap, ContextMapByRole } from '../../context/context.enum';
+import { Context } from '../../context/context.entity';
 import { RoleSlug } from 'src/core/authentication/interfaces/types';
 import { OutboxService } from 'src/core/outbox/outbox.service';
 import { FGA_RESOURCE } from 'src/core/authorization/types/fga.types';
 import { AUTHORIZATION_ACTION } from 'src/core/authorization/registry/registry.keys';
 import { AuthorizationEvent } from 'src/core/authorization/queue/payload.types';
 import { ContextAwareRepository } from 'src/common/repositories/context-aware.repository';
+import { avgLastEvaluationScoreSql, websiteScoresSql } from '../website-score.sql';
 import { RepositoryTableConfig } from 'src/common/repositories/base-context';
 import { WEBSITE_CONTEXT_METADATA_CONFIG } from '../website.constants';
 
@@ -91,13 +84,11 @@ export class WebsiteRepository extends ContextAwareRepository<
     createdAt: (query, order) => this.addSort(query, 'createdAt', order),
     baseUrl: (query, order) => this.addSort(query, 'baseUrl', order),
     institutionId: (query, order) => this.addSort(query, 'institutionId', order),
-    score: (query, order) =>
-      query.addOrderBy(this.avgLastEvaluationScoreSql(), order, 'NULLS LAST'),
+    // The join with the scores is made by `findManyWithAvgScoreSecure`
+    score: (query, order) => query.addOrderBy('ws.score', order, 'NULLS LAST'),
   };
 
-  public async findMany(
-    queryArgs: QueryRequest<WebsiteFilter, WebsiteSort, WebsitePagination>,
-  ): Promise<PaginationResponse<Website>> {
+  public async findMany(): Promise<PaginationResponse<Website>> {
     throw new Error('Not Allowed');
   }
 
@@ -121,14 +112,22 @@ export class WebsiteRepository extends ContextAwareRepository<
 
   public async findManyWithAvgScoreSecure(
     queryArgs: WebsiteQueryRequest,
-  ): Promise<PaginationResponse<WebsiteWithAvgScore>> {
+  ): Promise<PaginationResponse<WebsiteWithScoreDTO>> {
     const { contexts, securityContext, filters, sortings, pagination } = queryArgs;
     const connection = this.orm.manager.connection;
 
     const query = connection.createQueryBuilder().from(Website, this.alias);
     this.applyPaginationConstraints(query, contexts, securityContext);
     this.applyDynamicFilters(query, filters);
+    // Sorting by score needs the score of every website: one query for all of them, joined,
+    // is much faster than one for each row. Without it, only the rows of the page are scored.
+    const sortedByScore = sortings?.score !== undefined;
+    if (sortedByScore) {
+      query.leftJoin(`(${websiteScoresSql})`, 'ws', `ws.website_id = ${this.alias}.id`);
+    }
     this.applyDynamicSorting(query, sortings);
+    // Each context sees only the pages and evaluations of its own context
+    query.setParameter('scoreContextId', securityContext.user.context.id);
 
     // Deterministic tie-breaker so pagination stays stable.
     if (!(`${this.alias}.id` in query.expressionMap.orderBys)) {
@@ -140,19 +139,12 @@ export class WebsiteRepository extends ContextAwareRepository<
     this.applyDynamicFilters(countQuery, filters);
     countQuery.select(`COUNT(DISTINCT ${this.alias}.id)`, 'total');
 
-    query.select([
-      `${this.alias}.id AS id`,
-      `${this.alias}.title AS title`,
-      `${this.alias}.base_url AS "baseUrl"`,
-      `${this.alias}.institution_id AS "institutionId"`,
-      `${this.alias}.created_at AS "createdAt"`,
-      `${this.avgLastEvaluationScoreSql()}::float AS "avgScore"`,
-    ]);
+    query.select(this.readColumns(sortedByScore ? 'ws.score' : this.avgLastEvaluationScoreSql()));
 
     const { page, limit } = this.applyPagination(query, pagination);
 
     const [rawData, countResult] = await Promise.all([
-      query.getRawMany<WebsiteWithAvgScore>(),
+      query.getRawMany<WebsiteWithScoreDTO>(),
       countQuery.getRawOne<{ total: string }>(),
     ]);
 
@@ -162,25 +154,83 @@ export class WebsiteRepository extends ContextAwareRepository<
   }
 
   /**
-   * Scalar subquery returning the average of the latest evaluation score of each
-   * active (not deleted, not archived) page of the website.
-   * Returns NULL when no page of the website has a scored evaluation.
+   * The website with its score, in the context of who asks, and its institution (null when it has
+   * none). Null when the website does not exist or was deleted.
    */
+  public async findOneWithAvgScore(
+    id: number,
+    scoreContextId: number,
+  ): Promise<WebsiteDetailDTO | null> {
+    const row = await this.orm.manager.connection
+      .createQueryBuilder()
+      .from(Website, this.alias)
+      .leftJoin(`${this.alias}.institution`, 'i')
+      .select(this.readColumns(this.avgLastEvaluationScoreSql()))
+      .addSelect([
+        'i.id AS "iId"',
+        'i.short_name AS "iShortName"',
+        'i.long_name AS "iLongName"',
+        'i.created_at AS "iCreatedAt"',
+        'i.updated_at AS "iUpdatedAt"',
+        'i.created_by_id AS "iCreatedById"',
+        'i.updated_by_id AS "iUpdatedById"',
+      ])
+      .where(`${this.alias}.id = :id`, { id })
+      .andWhere(`${this.alias}.deleted_at IS NULL`)
+      .setParameter('scoreContextId', scoreContextId)
+      .getRawOne();
+    if (!row) return null;
+
+    const {
+      iId,
+      iShortName,
+      iLongName,
+      iCreatedAt,
+      iUpdatedAt,
+      iCreatedById,
+      iUpdatedById,
+      ...website
+    } = row;
+    // The detail gives the institution itself, not its id
+    delete website.institutionId;
+    return {
+      ...website,
+      institution:
+        iId == null
+          ? null
+          : {
+              id: iId,
+              shortName: iShortName,
+              longName: iLongName,
+              createdAt: iCreatedAt,
+              updatedAt: iUpdatedAt,
+              createdById: iCreatedById,
+              updatedById: iUpdatedById,
+            },
+    };
+  }
+
+  /** The columns of a website as the reads give it. `score` is the SQL of its average score */
+  private readColumns(score: string): string[] {
+    const w = this.alias;
+    return [
+      `${w}.id AS id`,
+      `${w}.title AS title`,
+      `${w}.base_url AS "baseUrl"`,
+      `${w}.institution_id AS "institutionId"`,
+      `${w}.is_in_observatory AS "isInObservatory"`,
+      `${w}.created_at AS "createdAt"`,
+      `${w}.updated_at AS "updatedAt"`,
+      `${w}.created_by_id AS "createdById"`,
+      `${w}.updated_by_id AS "updatedById"`,
+      `${w}.deleted_at AS "deletedAt"`,
+      `${w}.deleted_by_id AS "deletedById"`,
+      `${score}::float AS "avgScore"`,
+    ];
+  }
+
   protected avgLastEvaluationScoreSql(): string {
-    return `(
-      SELECT ROUND(AVG(le.score), 1)
-      FROM pages pg
-      INNER JOIN LATERAL (
-        SELECT ev.score
-        FROM evaluations ev
-        WHERE ev.page_id = pg.id
-        ORDER BY ev.created_at DESC
-        LIMIT 1
-      ) le ON TRUE
-      WHERE pg.website_id = ${this.alias}.id
-        AND pg.deleted_at IS NULL
-        AND pg.archived_at IS NULL
-    )`;
+    return avgLastEvaluationScoreSql(`${this.alias}.id`);
   }
 
   private applyPaginationConstraints(
@@ -188,6 +238,8 @@ export class WebsiteRepository extends ContextAwareRepository<
     contexts: ContextEnum[],
     securityContext: SecurityContext,
   ): void {
+    query.andWhere(`${this.alias}.deleted_at IS NULL`);
+
     if (contexts && contexts.length > 0) {
       query
         .innerJoin(`${this.alias}.contexts`, this.contextAlias)
@@ -223,10 +275,50 @@ export class WebsiteRepository extends ContextAwareRepository<
     }
   }
 
-  public createWebsite(website: Website): Promise<Website> {
-    return this.runInTransaction(async (queryRunner) => {
-      const savedWebsite = await this.save(website);
-      await this.outboxService.putInOutbox(queryRunner.manager, {
+  /** Returns the website only if it is not soft deleted. */
+  public findActiveById(id: number): Promise<Website | null> {
+    return this.orm.findOneBy({ id, deletedAt: IsNull() });
+  }
+
+  /** The contexts are referenced by id: the Context rows themselves are not this module's */
+  private contextRefs(contexts: ContextEnum[]): Context[] {
+    return contexts.map((code) => ({ id: ContextMap[code] }) as Context);
+  }
+
+  /** Replaces the contexts of the website with the given ones */
+  public async replaceContexts(website: Website, contexts: ContextEnum[]): Promise<Website> {
+    website.contexts = this.contextRefs(contexts);
+    return await this.orm.save(website);
+  }
+
+  /**
+   * Creates the website in the given contexts, or restores the soft deleted one that holds the
+   * same base URL. Throws a conflict when an active website already uses it.
+   */
+  public async createWebsite(
+    website: Website,
+    securityContext: SecurityContext,
+    contexts: ContextEnum[],
+  ): Promise<Website> {
+    website.contexts = this.contextRefs(contexts);
+    const baseUrl = toCanonicalBaseUrl(website.baseUrl);
+
+    return await this.runInTransaction(async (queryRunner) => {
+      const { manager } = queryRunner;
+      const existing = await manager.findOne(Website, {
+        where: { baseUrl },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (existing && !existing.deletedAt) {
+        throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
+      }
+
+      const savedWebsite = existing
+        ? await this.restoreWebsite(queryRunner, existing, website, securityContext)
+        : await manager.save(Website, website);
+
+      await this.outboxService.putInOutbox(manager, {
         aggregateType: FGA_RESOURCE.WEBSITE,
         aggregateId: 1,
         action: AUTHORIZATION_ACTION.WEBSITE_CREATE,
@@ -240,6 +332,39 @@ export class WebsiteRepository extends ContextAwareRepository<
       return savedWebsite;
     });
   }
+
+  private async restoreWebsite(
+    queryRunner: QueryRunner,
+    existing: Website,
+    data: Website,
+    securityContext: SecurityContext,
+  ): Promise<Website> {
+    // Restores the pages removed along with the website: both got the timestamp of
+    // that transaction. Compared in SQL, as a JS Date would lose the microseconds.
+    // Must run before the website loses its own deletion date.
+    await queryRunner.query(
+      `UPDATE pages p
+      SET deleted_at = NULL,
+          deleted_by_id = NULL,
+          updated_by_id = $2::int
+      FROM websites w
+      WHERE w.id = $1
+        AND p.website_id = w.id
+        AND p.deleted_at = w.deleted_at`,
+      [existing.id, securityContext.user.id ?? null],
+    );
+    await queryRunner.manager.update(Website, existing.id, {
+      title: data.title,
+      institutionId: data.institutionId ?? existing.institutionId,
+      updatedById: securityContext.user.id,
+      deletedAt: null,
+      deletedById: null,
+    });
+    await this.upsertContextRules(queryRunner, [existing.id], undefined, securityContext);
+
+    return queryRunner.manager.findOneByOrFail(Website, { id: existing.id });
+  }
+
   public async deleteWebsites(
     websiteIds: number[],
     securityContext: SecurityContext,
@@ -257,6 +382,25 @@ export class WebsiteRepository extends ContextAwareRepository<
           AND w.deleted_at IS NULL
         ORDER BY w.id ASC
         FOR UPDATE
+      ),
+      -- Quem tem acesso ao website é removido em ambos os casos. Os contextos do
+      -- website e das páginas ficam (no soft delete), para o restauro os recuperar.
+      removed_user_assignments AS (
+        DELETE FROM users_websites uw
+        USING target_websites tw
+        WHERE uw.website_id = tw.id
+      ),
+      removed_team_assignments AS (
+        DELETE FROM team_websites tmw
+        USING target_websites tw
+        WHERE tmw.website_id = tw.id
+      ),
+      -- Os crawls são rascunhos de descoberta: não voltam no restauro. As suas páginas
+      -- e contextos saem em cascata.
+      removed_crawls AS (
+        DELETE FROM crawler_websites cr
+        USING target_websites tw
+        WHERE cr.website_id = tw.id
       ),
       -- 1. Classifica os websites: tem ou não avaliações nas páginas?
       classified_websites AS (
@@ -305,6 +449,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         UPDATE pages p
         SET 
           deleted_at = CURRENT_TIMESTAMP,
+          deleted_by_id = $2::int,
           updated_by_id = $2::int
         FROM soft_targets st
         WHERE p.website_id = st.id
@@ -315,6 +460,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         UPDATE websites w
         SET 
           deleted_at = CURRENT_TIMESTAMP,
+          deleted_by_id = $2::int,
           updated_by_id = $2::int
         FROM soft_targets st
         WHERE w.id = st.id
@@ -354,18 +500,26 @@ export class WebsiteRepository extends ContextAwareRepository<
   }
 
   public changeWebsiteUrl(
-    Website: Website,
+    website: Website,
     baseUrl: string,
     securityContext: SecurityContext,
   ): Promise<Website> {
+    baseUrl = toCanonicalBaseUrl(baseUrl);
+
     return this.runInTransaction(async (queryRunner) => {
+      // Includes soft deleted websites, which keep their base URL
+      const taken = await queryRunner.manager.existsBy(Website, { baseUrl, id: Not(website.id) });
+      if (taken) {
+        throw new ConflictException(`A website with the base URL ${baseUrl} already exists`);
+      }
+
       await queryRunner.query(
         `UPDATE pages
         SET archived_at = NOW()
         WHERE website_id = $1 
           AND url <> $2 
           AND archived_at IS NULL;`,
-        [Website.id, baseUrl],
+        [website.id, baseUrl],
       );
 
       await queryRunner.query(
@@ -374,7 +528,7 @@ export class WebsiteRepository extends ContextAwareRepository<
         WHERE website_id = $1 
           AND (url = $2 OR url LIKE $2 || '/%')
           AND archived_at IS NOT NULL;`,
-        [Website.id, baseUrl],
+        [website.id, baseUrl],
       );
 
       await queryRunner.query(
@@ -382,35 +536,10 @@ export class WebsiteRepository extends ContextAwareRepository<
         SET base_url = $1
             , updated_by_id = $3::int
         WHERE id = $2;`,
-        [baseUrl, Website.id, securityContext.user.id ?? null],
+        [baseUrl, website.id, securityContext.user.id ?? null],
       );
 
-      const updatedWebsite = await queryRunner.query(`SELECT * FROM websites WHERE id = $1;`, [
-        Website.id,
-      ]);
-
-      return updatedWebsite[0];
+      return queryRunner.manager.findOneByOrFail(Website, { id: website.id });
     });
   }
-
-  /*
-  public deleteWebsites(WebsitesId: number[]): Promise<void> {
-    return this.runInTransaction(async (queryRunner) => {
-      await this.deleteMany(WebsitesId);
-
-      await this.outboxService.putInOutbox(queryRunner.manager, {
-        aggregateType: FGA_RESOURCE.WEBSITE,
-        aggregateId: 1,
-        action: AUTHORIZATION_ACTION.WEBSITE_DELETE,
-        eventType: AuthorizationEvent.AUTHORIZATION,
-        payload: {
-          resourceType: FGA_RESOURCE.WEBSITE,
-          resourceId: 1,
-          action: AUTHORIZATION_ACTION.WEBSITE_DELETE,
-          websiteIds: WebsitesId,
-        },
-      });
-    });
-  }
-    */
 }

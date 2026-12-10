@@ -11,7 +11,7 @@ import { QUEUE_NAMES } from '../queues/queues.config';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Outbox]),
-    BullModule.registerQueue({ name: QUEUE_NAMES.AUTHORIZATION }),
+    BullModule.registerQueue({ name: QUEUE_NAMES.AUTHORIZATION }, { name: QUEUE_NAMES.OUTBOX_DLQ }),
   ],
   providers: [OutboxService, OutboxRouter, OutboxRelayerService],
   exports: [OutboxService],
