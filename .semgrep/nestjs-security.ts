@@ -548,6 +548,19 @@ export class RawSqlService {
     qb.orWhere(`user.role = '${role}'`);
   }
 
+  safeQueryBuilderAlias(qb: SelectQueryBuilder<User>, name: string) {
+    // ok: nestjs-raw-sql-string-interpolation
+    qb.where(`${this.alias}.name = :name`, { name });
+    // ok: nestjs-raw-sql-string-interpolation
+    qb.andWhere(`${this.alias}.name ILIKE :term`, { term: `%${name}%` });
+  }
+
+  async safeConstantInterpolation(name: string) {
+    const table = 'users';
+    // ok: nestjs-raw-sql-string-interpolation
+    return this.db.query(`SELECT * FROM ${table} WHERE name = $1`, [name]);
+  }
+
   async safePostgres(name: string) {
     // ok: nestjs-raw-sql-string-interpolation
     return this.db.query('SELECT * FROM users WHERE name = $1', [name]);
