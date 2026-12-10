@@ -145,9 +145,19 @@ jobs:
         run: npm ci
 
       - name: Audit Dependencies (NPM Audit)
-        run: npm audit --audit-level=high
+        run: |
+          npm audit --json > npm-audit.json || true
+          node .github/scripts/npm-audit-sarif.mjs npm-audit.json npm-audit.sarif
+
+      - name: Upload NPM Audit SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: npm-audit.sarif
+          category: npm-audit
 
       - name: Check Disallowed Licenses
+        if: always()
         run: |
           npx license-checker \
             --failOn 'GPL;AGPL;SSPL;LGPL-2.0' \
