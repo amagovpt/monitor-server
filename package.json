@@ -44,7 +44,7 @@
     "bcrypt": "5.1.0",
     "body-parser": "^1.20.2",
     "class-validator": "^0.14.1",
-    "compression": "^1.7.4",
+    "compression": "^1.8.2",
     "css-select": "^5.1.0",
     "file-saver": "^2.0.5",
     "helmet": "^6.0.1",
