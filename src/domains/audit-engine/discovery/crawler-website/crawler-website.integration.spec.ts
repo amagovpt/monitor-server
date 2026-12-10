@@ -364,7 +364,7 @@ describe('Crawler (Postgres)', () => {
     // BullMQ only sets finishedOn when the job will not run again
     const job = (attemptsMade = 0, finishedOn?: number) =>
       ({
-        data: { crawlerId, websiteId: active.id, userId: 7 },
+        data: { crawlerId, websiteId: active.id, baseUrl: active.baseUrl, userId: 7 },
         opts: { attempts: 3 },
         attemptsMade,
         finishedOn,

@@ -10,6 +10,7 @@ import { QUEUE_NAMES } from 'src/core/queues/queues.config';
 import { EvaluationJobData } from '../../types';
 import { notBeingEvaluated, notStartedSince, withoutLiveJob } from '../running-pages';
 import { isCancelled, withdraw } from '../../cancellation/cancellation';
+import { PageDispatchJobSchema } from './job.schemas';
 
 export interface WebsiteExtractorJobData {
   contextId: number;
@@ -33,6 +34,8 @@ export abstract class AmsPageExtractor extends WorkerHost {
   }
 
   async process(job: Job<WebsiteExtractorJobData>): Promise<void> {
+    PageDispatchJobSchema.parse(job.data);
+
     const { contextId, websiteId } = job.data;
     this.logger.log(`A extrair páginas para Website ID: ${websiteId} (Context ID: ${contextId})`);
 

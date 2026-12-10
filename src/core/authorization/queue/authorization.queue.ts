@@ -7,6 +7,7 @@ import { Outbox, OutboxStatus } from 'src/core/outbox/outbox.entity';
 import { AuthorizationRegistry } from '../registry/authorization.registry';
 import { AuthRegistryHandlers } from './payload.types';
 import { AppLoggerService } from 'src/core/app-logger/app-logger.service';
+import { AuthorizationJobSchema } from './job.schemas';
 export interface AuthorizationJobData<T extends keyof AuthRegistryHandlers> {
   outboxId: string;
   action: keyof AuthRegistryHandlers;
@@ -26,6 +27,8 @@ export class AuthorizationWorker extends WorkerHost {
   async process(
     job: Job<AuthorizationJobData<keyof AuthRegistryHandlers>, any, string>,
   ): Promise<any> {
+    AuthorizationJobSchema.parse(job.data);
+
     this.logger.debug(
       `Processing job ${job.id}: ${job.data.payload.action} (outbox ${job.data.outboxId})`,
     );

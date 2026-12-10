@@ -8,6 +8,7 @@ import { setupPostgres } from 'test/db/postgres-harness';
 import { MAX_RESENDS, OutboxRelayerService, STALE_AFTER_MS } from './outbox.cron';
 import { Outbox, OutboxStatus } from './outbox.entity';
 import { OutboxRouter } from './outbox.router';
+import { AUTHORIZATION_ACTION } from '../authorization/registry/registry.keys';
 
 const { PENDING, PROCESSING, COMPLETED, FAILED } = OutboxStatus;
 
@@ -64,7 +65,7 @@ describe('Outbox', () => {
         aggregateType: 'WEBSITE',
         aggregateId: 1,
         eventType: 'authorization',
-        payload: { action: 'TEST' },
+        payload: { action: AUTHORIZATION_ACTION.WEBSITE_CREATE },
         ...fields,
       }),
     );
@@ -186,7 +187,11 @@ describe('Outbox', () => {
     const { id } = await message();
     await relayer.processOutbox();
     await (await queue.getJob(id))!.remove();
-    await queue.add('authorization', { outboxId: id, payload: {} }, { jobId: id, attempts: 1 });
+    await queue.add(
+      'authorization',
+      { outboxId: id, payload: { action: AUTHORIZATION_ACTION.WEBSITE_CREATE } },
+      { jobId: id, attempts: 1 },
+    );
 
     await consume(async () => {
       throw new Error('FGA is down');

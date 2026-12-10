@@ -15,6 +15,7 @@ import {
   CrawlerDrained,
 } from '../types/events';
 import { CrawlWebsiteHandler } from '../handlers/crawl-websites.handler';
+import { CrawlerJobSchema } from './job.schemas';
 
 @Processor(QUEUE_NAMES.CRAWL_PUBLIC, {
   concurrency: 1,
@@ -38,6 +39,8 @@ export class CrawlPublicWorker extends WorkerHost {
     if (!job?.data) {
       throw new Error(`Job ${job?.id} processado sem payload de dados (job.data é undefined).`);
     }
+
+    CrawlerJobSchema.parse(job.data);
 
     await this.crawlerWebsiteRepository.update(
       { id: job.data.crawlerId },
