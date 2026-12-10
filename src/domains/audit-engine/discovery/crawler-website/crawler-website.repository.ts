@@ -140,17 +140,13 @@ export class CrawlerWebsiteRepository extends ContextAwareRepository<
       const savedChunk = await this.ormRepo.save(chunk, { chunk: CHUNK_SIZE });
       savedResults.push(...savedChunk);
 
-      const contextValues = savedChunk.map((entity) => ({
-        contextId,
-        crawlerId: entity.id,
-      }));
-
-      await this.ormRepo.manager
-        .createQueryBuilder()
-        .insert()
-        .into('crawler_websites_contexts')
-        .values(contextValues)
-        .execute();
+      // The columns are written out: with only the table name, what the query builder takes the
+      // keys for depends on the entity being registered, which it is not in this module
+      await this.ormRepo.manager.query(
+        `INSERT INTO crawler_websites_contexts (context_id, crawler_id)
+         SELECT $1, unnest($2::int[])`,
+        [contextId, savedChunk.map((entity) => entity.id)],
+      );
     }
 
     return savedResults;

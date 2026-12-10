@@ -417,6 +417,28 @@ describe('Crawler (Postgres)', () => {
     expect(queue.addBulk).not.toHaveBeenCalled();
   });
 
+  describe('saving crawls', () => {
+    it('saves each crawl with the context of who asked for it', async () => {
+      const logger = { setContext() {}, log() {}, error() {}, warn() {}, debug() {} };
+      const repository = new CrawlerWebsiteRepository(
+        db.dataSource.getRepository(CrawlerWebsite),
+        logger as never,
+        new ConfigService(),
+        {} as never,
+      );
+      const crawl = db.dataSource
+        .getRepository(CrawlerWebsite)
+        .create({ websiteId: active.id, baseUrl: active.baseUrl });
+
+      const [saved] = await repository.saveManyCrawlWebsites([crawl], { user: admin });
+
+      const links = await db.dataSource
+        .getRepository(CrawlerContext)
+        .findBy({ crawlerId: saved.id });
+      expect(links).toEqual([{ crawlerId: saved.id, contextId: AMS }]);
+    });
+  });
+
   describe('removing crawls', () => {
     let other: Website;
 
