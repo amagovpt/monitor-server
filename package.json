@@ -66,7 +66,7 @@
     "puppeteer-extra": "^3.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "reflect-metadata": "^0.1.13",
-    "rimraf": "^4.3.1",
+    "rimraf": "^6.1.4",
     "rxjs": "^7.8.0",
     "sqlstring": "^2.3.3",
     "svg-builder": "^2.0.0",
