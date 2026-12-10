@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { 
-  ValidatorConstraint, 
-  ValidatorConstraintInterface, 
-  ValidationArguments, 
-  registerDecorator, 
-  ValidationOptions 
+import {
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
+  ValidationArguments,
+  registerDecorator,
+  ValidationOptions,
 } from 'class-validator';
 
 @ValidatorConstraint({ name: 'MaxOffsetLimit', async: true })
@@ -28,13 +28,13 @@ export class MaxOffsetLimitConstraint implements ValidatorConstraintInterface {
 }
 
 export function IsMaxOffsetLimit(validationOptions?: ValidationOptions) {
-  return function (object: Object, propertyName: string) {
+  return function (object: object, propertyName: string) {
     registerDecorator({
       name: 'isMaxOffsetLimit',
       target: object.constructor,
       propertyName: propertyName,
       options: validationOptions,
-      validator: MaxOffsetLimitConstraint, 
+      validator: MaxOffsetLimitConstraint,
     });
   };
 }

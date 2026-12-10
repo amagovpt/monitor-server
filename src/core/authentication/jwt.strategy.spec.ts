@@ -148,6 +148,7 @@ describe('JwtStrategy (unit, mocked AuthService)', () => {
           ...contextOverrides,
         }));
         jest.doMock('src/core/authentication/auth.service', () => ({ AuthService: class {} }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded after the mocks
         Strategy = require('src/core/authentication/strategies/jwt.strategy').JwtStrategy;
       });
       return new Strategy(authService, new ConfigService({ SECRET_KEY: 'test-secret' }));

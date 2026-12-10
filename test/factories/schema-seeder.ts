@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { DataSource, EntityMetadata } from 'typeorm';
+import { DataSource, EntityMetadata, ObjectLiteral, ObjectType } from 'typeorm';
 import type { ColumnMetadata } from 'typeorm/metadata/ColumnMetadata';
 
 /**
@@ -10,7 +10,7 @@ import type { ColumnMetadata } from 'typeorm/metadata/ColumnMetadata';
  * Overrides can be keyed by property name, database column name, or relation property name
  * (a relation override accepts either the related entity or its id).
  */
-export type SeedTarget = Function | string | EntityMetadata;
+export type SeedTarget = ObjectType<ObjectLiteral> | string | EntityMetadata;
 
 export function createSchemaSeeder(getDataSource: () => DataSource) {
   let seq = 0;
