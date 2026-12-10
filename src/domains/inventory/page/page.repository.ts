@@ -104,16 +104,30 @@ export class PageRepository extends ContextAwareRepository<
   }
 
   /**
+   * The evaluations of the page that count: only those of the contexts whose pages are asked
+   * for, so that Monitor never gets the evaluations of the AMS.
+   *
+   * Needs the parameter `contextIds`.
+   */
+  private latestEvaluationFromSql(): string {
+    return `FROM evaluations e
+      WHERE e.page_id = ${this.alias}.id
+        AND EXISTS (
+          SELECT 1 FROM evaluation_contexts ec
+          WHERE ec.evaluation_id = e.id AND ec.context_id IN (:...contextIds)
+        )
+      ORDER BY e.created_at DESC
+      LIMIT 1`;
+  }
+
+  /**
    * Scalar subquery returning the score of the page's most recent evaluation.
    * Returns NULL when the page has never been evaluated.
    */
   protected latestEvaluationScoreSql(): string {
     return `(
       SELECT e.score
-      FROM evaluations e
-      WHERE e.page_id = ${this.alias}.id
-      ORDER BY e.created_at DESC
-      LIMIT 1
+      ${this.latestEvaluationFromSql()}
     )`;
   }
 
@@ -162,10 +176,7 @@ export class PageRepository extends ContextAwareRepository<
         'AAA', e."AAA",
         'tagCount', e.tag_count
       )
-      FROM evaluations e
-      WHERE e.page_id = ${this.alias}.id
-      ORDER BY e.created_at DESC
-      LIMIT 1
+      ${this.latestEvaluationFromSql()}
     ) AS evaluation`,
     ]);
 
@@ -223,7 +234,8 @@ export class PageRepository extends ContextAwareRepository<
         WHERE context_id = :contextId
       )`,
         { contextId },
-      );
+      )
+      .setParameter('contextIds', [contextId]);
     return (await query.getRawOne<PageDetailDTO>()) ?? null;
   }
 

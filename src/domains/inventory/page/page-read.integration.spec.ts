@@ -1,7 +1,13 @@
 import { NotFoundException } from '@nestjs/common';
 
 import { AuthenticatedUser, RoleSlug } from 'src/core/authentication/interfaces/types';
-import { AMS, createEvaluation, createWebsite, MONITOR } from 'test/factories';
+import {
+  AMS,
+  createEvaluation,
+  createEvaluationContext,
+  createWebsite,
+  MONITOR,
+} from 'test/factories';
 import { setupPageHarness } from 'test/harnesses/page.test-harness';
 import { ContextEnum } from '../context/context.enum';
 
@@ -43,6 +49,58 @@ describe('Pages: reading (Postgres)', () => {
     h.service.findAll(query, contexts, { user });
   const ids = async (...args: Parameters<typeof list>) =>
     (await list(...args)).data.map((p) => p.id);
+  /** An evaluation of the contexts given, of the Monitor when none is. */
+  const evaluate = async (
+    overrides: Parameters<typeof createEvaluation>[1],
+    contexts = [MONITOR],
+  ) => {
+    const evaluation = await createEvaluation(h.dataSource, overrides);
+    for (const contextId of contexts) {
+      await createEvaluationContext(h.dataSource, { evaluationId: evaluation.id, contextId });
+    }
+    return evaluation;
+  };
+
+  describe('evaluations and contexts', () => {
+    let page: number;
+    let other: number;
+
+    beforeEach(async () => {
+      page = await newPage(own, { contexts: [AMS, MONITOR] });
+      other = await newPage(own, { contexts: [AMS, MONITOR] });
+      const older = new Date('2026-01-01');
+      const newer = new Date('2026-06-01');
+      await evaluate({ pageId: page, score: '3.0', createdAt: older }, [MONITOR]);
+      await evaluate({ pageId: page, score: '9.0', createdAt: newer }, [AMS]);
+      await evaluate({ pageId: other, score: '5.0', createdAt: older }, [MONITOR]);
+      await evaluate({ pageId: other, score: '4.0', createdAt: newer }, [AMS]);
+    });
+
+    const scores = async (user: AuthenticatedUser, contexts: ContextEnum[] = []) =>
+      (await list({}, user, contexts)).data.map((p) => p.evaluation?.score);
+
+    it('gives Monitor only the evaluations of Monitor, even when the AMS ones are newer', async () => {
+      expect(await scores(monitor)).toEqual([3, 5]);
+      expect((await h.service.findPageById(own, page, { user: monitor })).score).toBe(3);
+      expect(await ids({ sortings: { score: 'DESC' } })).toEqual([other, page]);
+    });
+
+    it('gives the AMS the evaluations of the contexts it asks for', async () => {
+      expect(await scores(admin)).toEqual([9, 4]);
+      expect(await scores(admin, [ContextEnum.MONITOR])).toEqual([3, 5]);
+      expect((await h.service.findPageById(own, page, { user: admin })).score).toBe(9);
+    });
+
+    it('gives no evaluation to a page evaluated only in another context', async () => {
+      const onlyAms = await newPage(own, { contexts: [AMS, MONITOR] });
+      await evaluate({ pageId: onlyAms, score: '7.0' }, [AMS]);
+
+      const found = (await list()).data.find((p) => p.id === onlyAms);
+
+      expect(found?.evaluation).toBeNull();
+      expect((await h.service.findPageById(own, onlyAms, { user: monitor })).score).toBeNull();
+    });
+  });
 
   describe('findAll', () => {
     it('lists only the pages of the context of the user, ordered by id', async () => {
@@ -80,7 +138,7 @@ describe('Pages: reading (Postgres)', () => {
         ['8.0', '2026'],
       ]) {
         const createdAt = new Date(`${year}-01-01`);
-        await createEvaluation(h.dataSource, { pageId: evaluated, score, createdAt });
+        await evaluate({ pageId: evaluated, score, createdAt });
       }
 
       const { data } = await list();
@@ -103,7 +161,7 @@ describe('Pages: reading (Postgres)', () => {
 
     it('gives every field of the latest evaluation, with the score as a number', async () => {
       const page = await newPage(own);
-      const evaluation = await createEvaluation(h.dataSource, {
+      const evaluation = await evaluate({
         pageId: page,
         score: '6.8',
         A: 4,
@@ -165,8 +223,8 @@ describe('Pages: reading (Postgres)', () => {
       const never = await newPage(own);
       const low = await newPage(own);
       const high = await newPage(own);
-      await createEvaluation(h.dataSource, { pageId: low, score: '2.0' });
-      await createEvaluation(h.dataSource, { pageId: high, score: '9.0' });
+      await evaluate({ pageId: low, score: '2.0' });
+      await evaluate({ pageId: high, score: '9.0' });
 
       expect(await ids({ sortings: { score: 'DESC' } })).toEqual([high, low, never]);
       expect(await ids({ sortings: { score: 'ASC' } })).toEqual([low, high, never]);
@@ -208,12 +266,12 @@ describe('Pages: reading (Postgres)', () => {
 
     it('gives the score of the most recent evaluation as a number', async () => {
       const page = await newPage(own);
-      await createEvaluation(h.dataSource, {
+      await evaluate({
         pageId: page,
         score: '4.0',
         createdAt: new Date('2026-01-01'),
       });
-      await createEvaluation(h.dataSource, {
+      await evaluate({
         pageId: page,
         score: '8.5',
         createdAt: new Date('2026-06-01'),
