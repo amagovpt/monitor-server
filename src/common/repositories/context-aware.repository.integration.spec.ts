@@ -107,6 +107,9 @@ class TestChildRepository extends ContextAwareRepository<TestChild> {
   applyRules(q: SelectQueryBuilder<TestChild>, c: ContextEnum[] | undefined, sc: SecurityContext) {
     this.applyContextRules(q, c, sc);
   }
+  applyCustomRule(q: SelectQueryBuilder<TestChild>, sc: SecurityContext) {
+    this.customContextRuleQuery(q, sc);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -617,6 +620,84 @@ describe('ContextAwareRepository Integration (Testcontainers + Postgres)', () =>
 
       expect(result).toEqual(expect.arrayContaining([siteWithTeam, siteFromTeam2]));
       expect(result).not.toContain(siteWithoutTeam);
+    });
+  });
+
+  describe('customContextRuleQuery - website assigned directly to the user', () => {
+    const USER = 5;
+    const TEAM = 100;
+    let assigned: number; // website 10, assigned to the user
+    let ofTeam: number; // website 20, of the user's team
+    let neither: number; // website 30
+
+    beforeEach(async () => {
+      [assigned, ofTeam, neither] = await insertItems([10, 20, 30]);
+      for (const item of [assigned, ofTeam, neither]) await associate(item, [CTX.A]);
+
+      await dataSource.query('INSERT INTO users_websites (user_id, website_id) VALUES ($1, $2)', [
+        USER,
+        10,
+      ]);
+      await dataSource.query('INSERT INTO team_member (user_id, team_id) VALUES ($1, $2)', [
+        USER,
+        TEAM,
+      ]);
+      await dataSource.query('INSERT INTO team_websites (website_id, team_id) VALUES ($1, $2)', [
+        20,
+        TEAM,
+      ]);
+    });
+
+    describe('without a helper table', () => {
+      async function run(sc: SecurityContext): Promise<number[]> {
+        const q = repo.qb().where('1 = 1');
+        repo.applyCustomRule(q, sc);
+        return ids(await q.getMany());
+      }
+
+      it('shows the websites assigned to the user and those of their teams', async () => {
+        expect(await run(securityContext(USER, CTX.A))).toEqual([assigned, ofTeam]);
+      });
+
+      it('shows nothing to a user with neither', async () => {
+        expect(await run(securityContext(777, CTX.A))).toEqual([]);
+      });
+
+      it('keeps an assigned website of another context hidden', async () => {
+        const [otherContext] = await insertItems([10]);
+        await associate(otherContext, [CTX.B]);
+
+        expect(await run(securityContext(USER, CTX.A))).not.toContain(otherContext);
+      });
+    });
+
+    describe('through a helper table', () => {
+      let children: number[]; // one child of each item, in the same order
+
+      beforeEach(async () => {
+        const rows = await dataSource.query(
+          'INSERT INTO test_children (item_id) SELECT unnest($1::int[]) RETURNING id',
+          [[assigned, ofTeam, neither]],
+        );
+        children = rows.map((r: { id: number }) => r.id);
+      });
+
+      async function run(sc: SecurityContext): Promise<number[]> {
+        const q = childRepo
+          .qb()
+          .innerJoin('test_items', 'item', 'item.id = child.item_id')
+          .where('1 = 1');
+        childRepo.applyCustomRule(q, sc);
+        return ids(await q.getMany());
+      }
+
+      it('shows the websites assigned to the user and those of their teams', async () => {
+        expect(await run(securityContext(USER, CTX.A))).toEqual([children[0], children[1]]);
+      });
+
+      it('shows nothing to a user with neither', async () => {
+        expect(await run(securityContext(777, CTX.A))).toEqual([]);
+      });
     });
   });
 

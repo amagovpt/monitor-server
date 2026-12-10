@@ -183,17 +183,15 @@ export abstract class ContextAwareRepository<
     );
 
     if (contextId !== ADMIN_CONTEXT_ID) {
-      const joinHelper = helperTable
-        ? `EXISTS (
+      const directAssignment = `EXISTS (
             SELECT 1 FROM users_websites uw
             WHERE "${relatedTable.alias}".website_id = uw.website_id
               AND uw.user_id = :userId
-          )`
-        : '1=0';
+          )`;
 
       query.andWhere(
         new Brackets((qb) => {
-          qb.where(joinHelper).orWhere(
+          qb.where(directAssignment).orWhere(
             `EXISTS (
               SELECT 1 FROM "${teamWebsiteTable.table}" "${teamWebsiteTable.alias}" 
               INNER JOIN "${teamUserTable.table}" "${teamUserTable.alias}"
