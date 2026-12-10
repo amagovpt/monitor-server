@@ -353,6 +353,8 @@ rules:
       ValidationPipe neither validates nor whitelists the field.
     paths:
       exclude:
+        # Output only: ValidationPipe never sees these
+        - '**/*-response.dto.ts'
         - '**/*.spec.ts'
         - '**/*.e2e-spec.ts'
         - '**/*.response.dto.ts'
